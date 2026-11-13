@@ -191,7 +191,7 @@ After a new installation, in this order:
 5. Turn on the backup schedule and, ideally, SFTP push (section 1.6).
 6. Add the three switch lines (section 3.1) to your switch baseline, then add switches (section 3.3) and run **Poll All Now**.
 7. Create a few site tags (section 5.1) and the tag rules your reports need (section 5.3).
-8. Set the interface poll schedule (section 4.2), remembering it runs on UTC.
+8. Set the interface poll schedule (section 4.2), remembering it runs in the display timezone.
 9. Activate your licence before the trial ends (chapter 13).
 10. Connect LDAP or SAML if your organisation signs in that way (chapter 2), and configure mail (chapter 11) so the availability report and support archives can be sent.
 
@@ -240,7 +240,7 @@ A sign-in lasts a fixed time from the moment of signing in, then the person is s
 - **Priority** (lower is tried first) and an **Enabled** switch.
 - **Server**: one domain controller, or several separated by commas, used as a pool.
 - **Port**: 389, or 636 when **Use TLS** is ticked. **Use TLS** means LDAPS; StartTLS is not offered. With TLS off the page warns that credentials cross the network in plain text.
-- **Verify certificate** and a **CA certificate** box (paste the PEM text). Leave verification off only on a closed management network.
+- **Verify certificate** and a **CA certificate** box (paste the PEM text, or give a path on the server). Leave verification off only on a closed management network.
 - **Bind DN** and **bind password**: a service account that can search the directory. The bind password is stored encrypted and never shown again; leave it blank when editing to keep the stored one.
 - **Base DN**, **User filter** (default `(sAMAccountName={username})`), **Username attribute** (`sAMAccountName`) and **Email attribute** (`mail`).
 - **Access group DN** and **Admin group DN**.
@@ -408,7 +408,7 @@ Every interface not on a map or tracked is updated by the interface poll only.
 On **Admin > Network > Polling**, tab **Schedule**:
 
 - **Interface polling.** **Polling Enabled**, then **Frequency** hourly, daily or weekly, an interval (every N hours or days), a day for weekly, and a start time. Hourly runs at fixed hours counted from the start hour: a start of 02:00 every 4 hours runs at 02:00, 06:00, 10:00, 14:00, 18:00 and 22:00. A fresh installation polls daily at 02:00. Most sites move to every one to four hours once the fleet is in.
-- **The interface schedule runs on the server's clock**, which in the standard containers is UTC, not the display timezone. Convert your local time to UTC when you set it. (The form's label names your browser's timezone; it is the server's clock that counts.)
+- **The interface schedule runs in the display timezone** (Settings, **General** tab), like the host tracking poll and backups; the form's label names that zone. Changing the display timezone moves the schedule with it. Installations that upgraded from a version before 2.20.1 ran this schedule on UTC; after the upgrade the same start time means that time in the display timezone.
 - **Hardware inventory.** Manual only, weekly, monthly (default, every 30 days) or quarterly, counted as an interval from when the backend started rather than at a fixed time. **Poll All Hardware Now** runs one at once.
 
 **Poll All Now** runs an interface poll of every active switch immediately. A switch's own **Poll** button, or **Poll Selected** on Switch Management, polls just those.
@@ -417,7 +417,7 @@ Only one fleet-wide poll (interface or hardware) runs at a time. Starting anothe
 
 ### 4.3 Concurrency, timeouts and cost
 
-- **Max concurrent polls** (Settings, **Polling** tab; default 25, range 1 to 200) is how many switches are polled at once. Raise it carefully: each concurrent switch costs memory on the server. The value is applied when a fleet poll is started from the Polling page; a scheduled poll uses the value last applied (25 after a restart).
+- **Max concurrent polls** (Settings, **Polling** tab; default 25, range 1 to 200) is how many switches are polled at once. Raise it carefully: each concurrent switch costs memory on the server. The value is read at the start of every fleet poll, whether you start it from the Polling page or it runs on schedule.
 - Switches are started in batches of 15 with a short pause between batches, so a fleet poll does not look like a network scan to an intrusion detection system.
 - Each SNMP request waits 10 seconds and is retried once. These are fixed.
 - One failing switch never stops the others; its failure is recorded in Poll History and the poll carries on.
@@ -431,7 +431,7 @@ Find Host's data comes from its own poll, separate from the interface poll so th
 - the **ARP table** on switches that route;
 - **LLDP-derived switch MACs**: when an LLDP neighbour is a switch in inventory, its base MAC is recorded at the port that sees it.
 
-On the Settings **Polling** tab, **Host tracking poll (MAC tables and ARP for Find Host)** turns it on or off (on by default), and **Run at** sets 1 to 12 comma-separated `HH:MM` times (default `06:00,18:00`). These times are in the **display timezone**, unlike the interface schedule; choose times that fall between your interface polls. **Run host tracking poll now** on the Polling page starts one immediately. Each run appears in the Poll Events card on the History tab, labelled **Host tracking**.
+On the Settings **Polling** tab, **Host tracking poll (MAC tables and ARP for Find Host)** turns it on or off (on by default), and **Run at** sets 1 to 12 comma-separated `HH:MM` times (default `06:00,18:00`). These times are in the **display timezone**, like the interface schedule; choose times that fall between your interface polls. **Run host tracking poll now** on the Polling page starts one immediately. Each run appears in the Poll Events card on the History tab, labelled **Host tracking**.
 
 The Polling page shows a fleet-wide **MAC table coverage** line: how many switches read their MAC table, and how many are unauthorized, failed, skipped or not yet polled. **Show config** gives the line that unauthorized switches need:
 
@@ -539,7 +539,7 @@ On **Admin > System > Settings**, tab **Reports**:
 
 - **Capacity Planning: Growth overhead** (default 20%, 1 to 100). The headroom the Capacity Planner adds to current use before it recommends a switch size.
 - **Budgetary Pricing: Cost per 48-port switch** (default 3,000). The figure the Capacity Planner uses to estimate the savings of consolidating switches. Set it to what your organisation actually pays so the PDF holds up in a budget discussion.
-- **Saved Reports Schedule.** **Enable scheduled refresh** (off by default) re-runs every saved report hourly (at a minute you choose), daily or weekly (on a day you choose) so the row counts on the dashboard are current. The time runs on the server's clock (UTC in the standard containers), like the interface poll.
+- **Saved Reports Schedule.** **Enable scheduled refresh** (off by default) re-runs every saved report hourly (at a minute you choose), daily or weekly (on a day you choose) so the row counts on the dashboard are current. The time is in the display timezone, like the interface poll; saved reports are also refreshed after every scheduled poll.
 
 On the **General** tab, **Port Usage History** (default 18 months) is how far back the Usage Trend and poll history reach (section 4.3).
 
@@ -939,6 +939,8 @@ From 30 days before expiry a yellow banner says the licence (or trial) expires i
 
 Apply a new licence and polling resumes at the next scheduled poll, or at once with **Poll All Now**.
 
+A licence that the issuer revoked (after its grace period) shows a red banner saying polling is disabled and data is read-only. A licence issued for online validation that could not be confirmed with the licence server for longer than its grace period shows a yellow banner telling you to check the server's connection or activate offline. Both banners link to the License page.
+
 ### 13.5 What the licence contacts
 
 - **Activation** contacts the licence server once, with the activation code and the installation ID.
@@ -1056,7 +1058,7 @@ Support bundles and `collect-logs` archives (sections 1.9 and 12.5) are redacted
 - **Base MAC**: a switch's own chassis MAC address, read by the hardware poll. The E911 export carries it.
 - **Channel**: stable or beta; which releases an installation follows and is told about.
 - **conntrack**: the Linux kernel's connection tracking table. A stale UDP entry in it can keep flow records going to an old container address after an update.
-- **Display timezone**: the zone, set on the General tab of Settings, in which Port-Sight shows times and runs the host tracking poll, backups, the availability email and the hour-of-week profile. The interface poll and the saved-report refresh run on the server's clock (UTC) instead.
+- **Display timezone**: the zone, set on the General tab of Settings, in which Port-Sight shows times and runs the host tracking poll, backups, the availability email and the hour-of-week profile. The interface poll and the saved-report refresh follow it too.
 - **Encryption key**: `CREDENTIAL_ENCRYPTION_KEY` in `.env`, which encrypts every stored secret. A backup does not carry it.
 - **Exporter**: a device that sends flow records (NetFlow, IPFIX or sFlow) to the flow collector.
 - **Hardware-change banner**: the prompt that pauses a switch's polling after two polls agree its chassis or stack serials changed, and asks how to proceed.

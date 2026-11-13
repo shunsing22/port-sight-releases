@@ -1401,7 +1401,7 @@ The schedule form has these controls:
 - **Day of Week** — only shown for weekly frequency. Monday through Sunday.
 - **Time of Day** — hour (0–23) and minute (in 5-minute increments). For hourly frequency, this is the starting time of the cycle. For daily and weekly, this is when the poll runs.
 
-A note below the form explains that switches are polled in **batches of 4** with a short pause between batches. This is intentional — polling 200 switches simultaneously would look like a network scan to IPS/IDS systems and could trigger alerts. The batch size is tuned to be fast enough for timely data but gentle enough to avoid security alarms.
+A note below the form explains that switches are polled in **batches of 15** with a short pause between batches. This is intentional — polling 200 switches simultaneously would look like a network scan to IPS/IDS systems and could trigger alerts. The batch size is tuned to be fast enough for timely data but gentle enough to avoid security alarms.
 
 Click **Save Schedule** to persist changes. The schedule takes effect immediately — you don't need to restart the application.
 
