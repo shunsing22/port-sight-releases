@@ -1,6 +1,6 @@
 # Port-Sight Privacy Policy
 
-**Effective date:** June 17, 2026
+**Effective date:** November 1, 2026
 
 This Privacy Policy explains how **KABIN Labs LLC** ("KABIN Labs", "we", "us") handles information in connection with the Port-Sight software ("Software"), the `port-sight.com` website, and our license issuance and validation service at `keys.port-sight.com` (together, the "Services").
 

@@ -380,7 +380,7 @@ python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().
 
 #### Authentication
 
-**`ACCESS_TOKEN_EXPIRE_MINUTES`** — How many minutes a user stays logged in before their session expires and they need to log in again. Default is `60` (1 hour). Set higher for convenience, lower for security.
+**`ACCESS_TOKEN_EXPIRE_MINUTES`** — How many minutes a user stays logged in before their session expires and they need to log in again. The installer writes `480` (8 hours) into `.env`; if the variable is missing from `.env`, the compose file falls back to `60`. Set higher for convenience, lower for security.
 
 **`ALGORITHM`** — The algorithm used to sign login tokens. Leave this as `HS256` unless you have a specific reason to change it.
 
