@@ -175,6 +175,8 @@ If no pills are selected, the Dashboard shows everything.
 
 Below the header, the Dashboard shows four large summary cards that give you the at-a-glance numbers for your environment.
 
+Every figure on the Dashboard is about the **production fleet**: a device carrying the built-in **maintenance** or **non-production** tag, a device inside a maintenance window right now, or one carrying a tag your administrator listed as excluded (the same list the Availability report uses) is left out of every card, table and calendar on this page. Port figures count **switches only**: a firewall, router or wireless controller that Port-Sight polls (see *Device role* in the admin guide) has ports too, but they are not switch ports to plan with. A muted line under the cards says how many devices were left out and why, so the numbers never shrink silently. The Switches page and the reports still show every device.
+
 #### Total Switches
 
 The number of **managed switches in inventory** — meaning switches that exist in Port-Sight and haven't been marked inactive. The smaller text below the number tells you how many of those have been polled successfully (`X polled successfully`). If the two numbers don't match, some switches are failing to poll.
@@ -295,6 +297,8 @@ A "Full Capacity Report" link in the top-right of the section takes you to the d
 
 The table is hidden entirely if no switches are below the threshold — that's good news.
 
+Only devices whose role is **Switch** are listed. A firewall or router that Port-Sight polls is never "running out of switch ports", so it does not appear here even when most of its interfaces are unused; the Capacity Planner applies the same rule. Devices in maintenance or marked non-production are left out as well.
+
 > **Note:** Newly added switches do not appear in this list until they've been observed long enough for the data to be reliable. Specifically, if no interface on the switch has a state-change record older than the selected days threshold, the switch is skipped — there hasn't been enough time to draw meaningful "this port has been idle for X days" conclusions yet. Once the switch has been polled across the threshold window (e.g., 120 days for the default), it will start appearing here if it qualifies. This is **only** about new-switch onboarding — it does **not** affect switches that have been managed for a while and then reload. Port-Sight retains the full historical port-usage record across switch reloads, so a long-managed switch keeps its data even if it reboots.
 
 > **Note:** "Free" here uses the same definition as the Total Ports metric in the summary cards — uplinks, excluded ports, and phantom ports are filtered out. "Used" includes any port that is currently up *or* has had a state change within the configured days threshold. So a switch where most ports were active a few months ago will not appear in this list, even if many of those ports are physically disconnected today.
@@ -315,7 +319,7 @@ This detection requires no special configuration on the switch — it works on a
 
 Above the section, you can choose how far back to look: **24h**, **3 days**, **7 days**, **30 days**, or **90 days**. The default is 90 days. Changing the time range updates everything in this section: the calendar, the frequent reloaders, and the events table.
 
-The header also shows two summary numbers: total reloads in the period, and the number of distinct switches that reloaded.
+The header also shows two summary numbers: total reloads in the period, and the number of distinct switches that reloaded. Reloads of devices in maintenance or marked non-production are not shown here; the Availability report still records them.
 
 #### Frequent Reloaders banner **`Admin only` action**
 
@@ -914,6 +918,8 @@ This panel has its own search, sort, **Export CSV**, and **Print** buttons. Use 
 ### 6.6 Capacity Planner
 
 <!-- SCREENSHOT: report-capacity-planner -- the Capacity Planner table showing per-switch utilization, recommended switch size, port and switch deltas, and projected savings, with a totals footer row -->
+
+The planner lists **switches only**. Firewalls, routers and wireless controllers that Port-Sight polls keep their place on the Switches report with their port counts, but they are not switch ports to plan around, so a line under the filters says how many such devices were left out. An administrator sets or corrects a device's role on Switch Management (see the admin guide, *Device role*).
 
 **Sidebar:** Capacity Planning → Capacity Planner
 
@@ -2364,7 +2370,9 @@ Pick a **window**: 3 months, Quarter, 6 months, 12 months or 24 months. Every wi
 
 The *Report* view on the Outages page answers "what did the period cost us and why". Pick a period (Last month, Last quarter, Last 6 months, Last year, or a custom range of up to 800 days; the dates are in the address, so the report is linkable). It shows five totals (outages, total downtime, average time to detect, average time to restore, the longest outage), four breakdowns (by severity, by primary service, by cause, and the preventable share), one write-up per outage grouped under its primary service, a grid of which services each outage touched with the primary marked, and the open follow-ups. Every number is computed on the server; an outage counts once, under its primary service, with its whole duration, and an ongoing outage is measured to the moment the report was generated.
 
-*Download PDF* fetches the same report rendered on the server, one service group per page, named after the period.
+**Calendar.** Under the totals the report draws the period as a calendar: one month grid per month of the range, three to a row, with each outage as a band in its severity colour on the days it ran, a hollow band for an event with no impact, and days outside the period dimmed. Click a band to open that outage. When the period spans more than one calendar quarter, a row of **Incidents by quarter** tiles sits above the grids: the count and total downtime of each quarter the period touches, marked *partial* where the period covers only part of a quarter, so a twelve-month or calendar-year report shows the quarter-by-quarter picture at a glance. An outage counts once, in the quarter and month it started, with its whole duration, the same rule as the breakdowns; no-impact events are counted separately. For a period longer than twelve months the grids give way to a **month strip**: one cell per month with its count and downtime, tinted by the worst severity that month.
+
+*Download PDF* fetches the same report rendered on the server: the totals, the quarter tiles, a calendar page with the same grids or strip, the breakdowns, then one service group per page, named after the period.
 
 ## 18. The assistant
 

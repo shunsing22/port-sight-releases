@@ -332,7 +332,7 @@ The licence's switch limit (chapter 13) counts active, non-archived switches. Wh
 
 A row's **Edit** changes the IP address, SNMP port, SNMP settings and location. Location and asset tag can also be edited in place by clicking them in the list.
 
-**Edit selected** changes many switches at once. Tick the rows, click it, and change any of: SNMP version, port, community string, SNMPv3 user, protocols and passwords; site; location; polling on or off; tags to add or remove. Every field starts as **Leave as is**, and only the fields you change are applied, so you can rotate credentials across half the fleet without touching anything else. Name, IP address and asset tag are per device and are not offered. The same checks as the single form apply, and the audit log records one entry per switch. Use **Poll Selected** afterwards to prove new credentials.
+**Edit selected** changes many switches at once. Tick the rows, click it, and change any of: device role (section 3.10); SNMP version, port, community string, SNMPv3 user, protocols and passwords; site; location; polling on or off; tags to add or remove. Every field starts as **Leave as is**, and only the fields you change are applied, so you can rotate credentials across half the fleet without touching anything else. Name, IP address and asset tag are per device and are not offered. The same checks as the single form apply, and the audit log records one entry per switch. Use **Poll Selected** afterwards to prove new credentials.
 
 **Polling off** (from Edit selected) keeps a switch, its history and its settings but leaves it out of every scheduled and fleet-wide poll and the availability heartbeat; the list marks it **[inactive]**. Turn polling back on the same way.
 
@@ -377,6 +377,15 @@ Poll History (Polling page, **History** tab, filter **Failed**) shows the reason
 - **The poll works but the MAC table is "not permitted"**: add the `context vlan-` line (section 4.4).
 
 ---
+
+### 3.10 Device role
+
+Everything Port-Sight polls over SNMP is a row on Switch Management, but not everything is a switch. Since version 2.20 each record has a **device role**: Switch, Firewall, Router, Wireless or Other.
+
+- **Set automatically.** At every poll Port-Sight reads the device's model and system description and classifies it from a vendor table: Cisco Firepower, ASA and FTD, Palo Alto, FortiGate, Juniper SRX, Check Point and Meraki MX are firewalls; Cisco ISR, ASR and Catalyst 8000 and Juniper MX are routers; Cisco AIR, Catalyst 9800 and other wireless controllers and Meraki MR are wireless; everything else is a switch. The list shows the detected role, and the edit dialog's first option reads *Automatic (detected: Firewall)*.
+- **Override when the table is wrong.** Pick a role in a row's **Edit** or in **Edit selected**; the list marks it *manual* and no later poll changes it. Choose *Automatic* again to return to detection.
+- **What the role changes.** Port-capacity figures count switches only: the Dashboard's switch and port cards and Low Port Availability, the Capacity Planner and the Reclaim report. Everything about a device rather than its ports keeps every role: availability and reloads, maps, Find Host, Top Talkers, outages, the Switches report and Fleet Overview. The Dashboard says how many non-switch devices it left out of port figures.
+- **Filter and export.** Role pills on Switch Management, a Role column in the list and in the CSV export, and `role=` on the switches API.
 
 ## 4. Polling
 
