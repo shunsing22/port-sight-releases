@@ -1,7 +1,16 @@
+# v2.20.2: container logs are capped. Docker's default json-file driver keeps
+# every line for ever, on the same disk as the database.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-portsight}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
@@ -17,6 +26,7 @@ services:
   backend:
     image: ghcr.io/shunsing22/port-sight/backend:${PORT_SIGHT_VERSION:-beta}
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       db:
         condition: service_healthy
@@ -38,11 +48,23 @@ services:
   frontend:
     image: ghcr.io/shunsing22/port-sight/frontend:${PORT_SIGHT_VERSION:-beta}
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       - backend
     ports:
       - "${HTTP_PORT:-8080}:80"
       - "${HTTPS_PORT:-8443}:443"
+    environment:
+      # v2.20.2: the container needs to know the published HTTPS port to
+      # build the HTTP-to-HTTPS redirect (it used to drop the port).
+      HTTPS_PORT: ${HTTPS_PORT:-8443}
+      # Only when Port-Sight sits behind your own reverse proxy: that proxy's
+      # address or range (comma-separated, e.g. 10.1.2.3,10.1.4.0/24), so
+      # the login limiter and the audit log see the real client address.
+      # Leave empty otherwise: a client-supplied X-Forwarded-For is ignored.
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
+      # Seconds browsers remember "HTTPS only" for this host (0 turns it off).
+      HSTS_MAX_AGE: ${HSTS_MAX_AGE:-31536000}
     volumes:
       - ./certs:/etc/nginx/certs:ro
 
@@ -55,6 +77,7 @@ services:
   flow:
     image: ghcr.io/shunsing22/port-sight/flow:${PORT_SIGHT_VERSION:-beta}
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "${FLOW_PORT:-2056}:2055/udp"
     environment:

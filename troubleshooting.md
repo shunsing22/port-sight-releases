@@ -103,7 +103,8 @@ The browser can't reach the server.
    # RHEL/CentOS
    sudo firewall-cmd --list-ports
    ```
-5. **HTTPS without certificates:** If you configured HTTPS but haven't placed certificates in `certs/`, nginx won't start. Check `docker compose logs frontend` for certificate errors, or switch to HTTP by removing HTTPS port mapping.
+5. **HTTPS and certificates:** With no certificate files in `certs/`, the web container serves plain HTTP only. If `cert.pem` and `key.pem` are there but cannot be used (the key belongs to another certificate, the key has a passphrase, or a file is not PEM), the container logs the reason and also serves plain HTTP instead of restarting in a loop. Run `docker compose logs frontend` and look for `HTTPS is OFF: ...`, fix or replace the files, then `docker compose restart frontend`. HTTP is on `HTTP_PORT` (default 80). The HTTP-to-HTTPS redirect goes to your published `HTTPS_PORT`.
+6. **One person's failed sign-ins lock out everybody:** Port-Sight sits behind your own reverse proxy and sees the proxy's address for every user. Set `TRUSTED_PROXY_CIDRS` in `.env` to the proxy's address or range (for example `10.1.2.3,10.1.4.0/24`) and run `docker compose up -d`. See the deployment guide's "Reverse Proxy and HTTPS".
 
 ### Reachable by SSH and ping, not by browser
 
@@ -287,6 +288,10 @@ If using an **external database** (Neon, on-prem PostgreSQL):
    ```
 3. **Authentication errors:** Double-check SNMPv3 credentials or v2c community string on the switch management page. Credentials are encrypted — you can't view them, only re-enter.
 4. **License expired:** Polling is blocked when the license expires. Check Admin > License for status.
+5. **"Config error: the stored SNMP credentials of this switch cannot be decrypted ...":** the server's `CREDENTIAL_ENCRYPTION_KEY` is not the one the credentials were saved with, typically after a restore onto a new server. Put the original key in `.env` and run `docker compose up -d --force-recreate backend` (check with `docker compose exec backend env | grep CREDENTIAL_ENCRYPTION_KEY`), or enter each switch's SNMP credentials again. It is not a device fault, and nothing is recorded as an outage for those switches.
+6. **"Interface table walk incomplete ...; stored data left unchanged":** the switch stopped answering part-way through its interface table (a busy control plane, an SNMP rate limit, a lossy path). Nothing stored was changed. If it happens on every poll, check the switch's CPU, any SNMP rate limit and the path on UDP 161.
+7. **"Warnings: Incomplete SNMP walk, values kept from the previous poll: ..." beside a successful poll:** some columns were cut short and their previous values were kept. The causes are the same as above.
+8. **"Poll timed out after 120s":** the switch itself needed more than 120 seconds. Since 2.20.2 a switch waiting for a free slot (a low **Max concurrent polls**) no longer counts that wait against the limit.
 
 ### Backup / Restore fails
 
@@ -298,7 +303,13 @@ If using an **external database** (Neon, on-prem PostgreSQL):
    # macOS
    brew install libpq
    ```
-2. **Restore errors** — The restore process drops and recreates all tables. If it fails mid-way, the database may be in a bad state. Restore from an older backup or restart the backend (tables auto-recreate on startup, but data may be lost).
+2. **Restore errors** - A restore runs as one transaction. If it fails, the page says "Restore failed and was rolled back; the database is unchanged." followed by the reason, and your data is exactly as it was: fix the cause and try again. Other messages:
+   - **"File is not a valid gzip archive"** - the upload is damaged, cut short, or not a `.sql.gz`.
+   - **"The backup file ends inside a quoted string, a comment or COPY data: it is cut short."** - the file is incomplete; copy or download it again.
+   - **"The backup file is not a plain pg_dump file: line N holds a psql command ..."** - the file contains psql client commands, which Port-Sight refuses. Use a file made by the Backups page or by `pg_dump`.
+   - **"Database restored, but bringing it up to this version failed ... Restart the backend now."** - the data is in; only the step that brings an older backup up to date failed. Run `docker compose restart backend`.
+   - **"Restore succeeded, but the backup was created on vX.Y.Z, a newer version than this instance ..."** - the backup came from a newer version. Upgrade Port-Sight to that version, then restart the backend.
+   - A file over 1 GB is refused. A reverse proxy of your own in front of Port-Sight must allow 1 GB as well.
 3. **Backup fails with 504 / "Backup failed"** — Backups and restores run as a background job and stream straight to/from disk (no request timeout, no in-memory dump), so this should no longer happen on current versions. If you still see it: upgrade to the version that runs backups in the background; check free disk space (Admin › System page, Disk tile — a backup needs roughly the compressed size of the database free); and check the backend log for a `pg_dump failed:` or `Restore failed:` line, which carries the actual reason (e.g. a disk-full error from pg_dump/psql itself). The Backups page polls and shows live progress ("Creating backup… N MB written") so you can watch it work rather than guessing whether it's stuck.
 4. **"SFTP push failed"** (a backup row shows "Failed: ..." in its Push column, or Test Connection reports an error) —
    - **Authentication failed** — double-check host/port/username and, depending on auth mode, the password or private key. A password/key is write-only once saved (the page only shows whether one is "set"); re-enter it if unsure it's correct, then Test Connection again.
@@ -434,7 +445,7 @@ Availability measures **reachability from the Port-Sight server by SNMP**, with 
 1. **Can the backend reach it at all?** From the backend container: `docker compose exec backend python -c "import socket; print(socket.create_connection(('<ip>', 22), 3) and 'tcp ok')"` for a quick path check, then the regular poll's own result for that switch on Admin > Polling (if the 4-hour poll also fails, this is a reachability or credential problem, not a heartbeat one).
 2. **An ACL or firewall between the server and the switch** that rate-limits or drops UDP 161 shows up here first, because the heartbeat asks every switch every 5 minutes. Look for devices that flap down/up a few times a day with no reboot — a timeout, not an outage.
 3. **A slow control plane** (a core under load, an old supervisor) can take longer than 3 seconds to answer SNMP. The heartbeat deliberately does not retry; if one device is consistently slow, its availability will understate. The 4-hour poll uses a 10-second timeout with one retry and will still succeed.
-4. **Credentials changed on the switch** but not in Port-Sight: the device is "down" from the first failed check and stays down; fix the credentials on Admin > Switch Management and it comes back on the next heartbeat.
+4. **Credentials changed on the switch** but not in Port-Sight: the device is "down" from the first failed check and stays down; fix the credentials on Admin > Switch Management and it comes back on the next heartbeat. (If the stored credentials cannot be decrypted at all, which happens after a restore onto a server with a different `CREDENTIAL_ENCRYPTION_KEY`, no check is recorded for the switch and the report does not count it as down; see "SNMP polling not working".)
 5. **A device that never answered** since it was added is down from its first check — the device page's first outage says "the first check after it was added already failed".
 
 ### Availability shows a wide range (hours between best and worst)

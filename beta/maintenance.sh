@@ -52,6 +52,7 @@ run_cleanup() {
   # The tag the stack is configured to run (so a stopped stack keeps its images).
   if [ -f "$install_dir/.env" ]; then
     local v
+    chmod 600 "$install_dir/.env" 2>/dev/null || true
     v=$(grep -E '^PORT_SIGHT_VERSION=' "$install_dir/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '[:space:]"'"'")
     [ -n "$v" ] && keep="$v"
   fi

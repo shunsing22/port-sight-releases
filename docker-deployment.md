@@ -362,7 +362,7 @@ Most users should use the built-in database — it requires zero setup and is ba
 
 #### Security Secrets
 
-These are cryptographic keys that Port-Sight uses internally. The install script generates them automatically. **Do not share these with anyone or post them publicly.**
+These are cryptographic keys that Port-Sight uses internally. The install script generates them automatically. **Do not share these with anyone or post them publicly.** On Linux and macOS the installer, `update.sh` and the daily maintenance job set `.env` to mode 600, so only its owner can read it.
 
 **`SECRET_KEY`** — Used to sign login tokens (JWTs). If someone gets this key, they can forge login sessions. To generate one manually:
 
@@ -423,6 +423,22 @@ FLOW_PORT=2055
 Open this port for inbound **UDP** from your exporters in your host/network firewall — nothing else needs to reach it. The container stores nothing on disk or in the database (aggregates a rolling 15-minute in-memory window only); if it's ever unreachable, the rest of Port-Sight keeps running normally and Admin > System > Health shows it as unreachable. See the admin guide's "Flow collector" chapter for per-platform exporter configuration. If an exporter shows up as a `172.x.x.1`-style address instead of the real device, see "Exporter shows as the Docker gateway" in that same chapter, or `docs/troubleshooting.md`.
 
 **Recommended: before you point exporters at this host.** On Linux, set `{"userland-proxy": false}` in `/etc/docker/daemon.json` and restart Docker *before* configuring any switch/router/firewall to send flows here — applying it after exporters are already streaming can leave a stale kernel conntrack entry that keeps delivering to the old path even once the setting is correct (the fix is a one-line `conntrack` flush, but it's simpler to never need it). `install.sh` prints a reminder about this during installation when the setting isn't already present; it never changes the setting for you. See the admin guide's "Exporter shows as the Docker gateway" subsection (section 14) for the full step-by-step, including the conntrack flush if you've already hit this.
+
+#### Reverse Proxy and HTTPS
+
+Three optional settings control how the web container treats clients and HTTPS. All three go in `.env`. Apply a change with `docker compose up -d`: `docker compose restart` does not re-read `.env`.
+
+**`HTTPS_PORT`** - The port the stack publishes for HTTPS (default `443`). The web container uses it to build the HTTP-to-HTTPS redirect, so a stack published on 8443 sends browsers to `https://your-server:8443/...`. Before 2.20.2 the redirect dropped any port other than 443.
+
+**`TRUSTED_PROXY_CIDRS`** - Empty by default. Port-Sight identifies each client by the address the web container measured for the connection, and ignores any `X-Forwarded-For` header a browser sends. Otherwise anyone could choose the address that the sign-in lockout (5 failed sign-ins from one address in 15 minutes) and the audit log use. If you put your own reverse proxy or load balancer in front of Port-Sight, the web container sees that proxy's address for every user: one person's lockout blocks everybody, and every audit log entry shows the proxy. List the proxy's address or range, separated by commas, and the web container believes `X-Forwarded-For` from those addresses only:
+
+```
+TRUSTED_PROXY_CIDRS=10.1.2.3,10.1.4.0/24
+```
+
+List only proxies you run: a listed address is believed. IPv4 and IPv6 addresses and ranges are accepted; host names are not. `docker compose logs frontend` shows the result: `Trusting X-Forwarded-For from: ...`, or `TRUSTED_PROXY_CIDRS: '<entry>' is not an address or a CIDR range and is ignored` for an entry it could not use, or `TRUSTED_PROXY_CIDRS is ignored, nginx does not accept it: ...` when nginx refuses the list.
+
+**`HSTS_MAX_AGE`** - Seconds for which browsers remember "HTTPS only" for this host name (default `31536000`, one year). The header is sent only over HTTPS. `HSTS_MAX_AGE=0` leaves it out. It covers the whole host name, every port included, and a browser that already stored the rule keeps it until it expires, so decide before you turn HTTPS on for a name you may later serve over plain HTTP. Port-Sight also sends `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN` and `Referrer-Policy: same-origin` on every response.
 
 ---
 
@@ -646,6 +662,8 @@ CORS_ORIGINS=https://portsight.company.com:8443
 docker compose restart frontend
 ```
 
+If you also changed `HTTPS_PORT` (or any other `.env` value), run `docker compose up -d` instead: `restart` does not re-read `.env`.
+
 That's it. The frontend container detects the cert files on startup and automatically:
 - Enables HTTPS on port 443 (or your custom `HTTPS_PORT`)
 - Redirects all HTTP traffic to HTTPS
@@ -653,8 +671,19 @@ That's it. The frontend container detects the cert files on startup and automati
 You'll see this in the logs:
 
 ```
-[entrypoint] SSL certificates found — enabling HTTPS (HTTP will redirect)
+[entrypoint] SSL certificates found - enabling HTTPS (HTTP will redirect)
 ```
+
+The redirect goes to the HTTPS port the stack publishes (`HTTPS_PORT`). Browsers are told to remember HTTPS for one year (the HSTS header; `HSTS_MAX_AGE=0` in `.env` turns it off, see "Reverse Proxy and HTTPS" above).
+
+**If the certificate pair cannot be used** (the key belongs to another certificate, the key is protected by a passphrase, or a file is not PEM), the web container no longer restarts in a loop. It logs the reason and serves plain HTTP, so you can still reach Port-Sight and fix the files:
+
+```
+[entrypoint] HTTPS is OFF: the certificate pair in /etc/nginx/certs cannot be used: <reason>
+[entrypoint] Serving HTTP only so the UI stays reachable. Replace the files and restart this container.
+```
+
+The reasons it gives are "cert.pem and key.pem do not belong together (the key is for another certificate)", "key.pem is protected by a passphrase; nginx needs a key without one", "key.pem is not a PEM private key (wrong format, or not a key)" and "cert.pem is not a PEM certificate (wrong format, or not a certificate; DER and PFX files must be converted)". With only one of the two files present, the log says "Found cert.pem but no key.pem" (or the reverse) and that HTTPS needs both files. See these lines with `docker compose logs frontend`. After you replace the files, run `docker compose restart frontend`.
 
 ### Renewing a certificate
 
@@ -1013,6 +1042,8 @@ mv certs certs.bak
 docker compose restart frontend
 ```
 
+Browsers that already received the HSTS header keep forcing HTTPS for that host name until its age runs out (up to a year); turning HSTS off with `HSTS_MAX_AGE=0` does not clear what they stored.
+
 ---
 
 ## Server time
@@ -1086,6 +1117,8 @@ isn't already there. It prints one line saying what it added and reminds you
 that the flow collector's UDP port needs to be reachable from your NetFlow
 exporters (see "Flow Collector" above). Safe to run more than once — it
 only adds what's actually missing.
+
+**v2.20.2: changes to your compose file and `.env` permissions.** On Linux and macOS, `update.sh` now sets `.env` to mode 600, and adds two things to your `docker-compose.yml` if they are missing: the web container's `HTTPS_PORT`, `TRUSTED_PROXY_CIDRS` and `HSTS_MAX_AGE` settings (see "Reverse Proxy and HTTPS" above), and a cap on container logs (`json-file`, 20 MB x 5 files per container, so logs stop growing without limit on the database's disk). The updater saves the previous file as `docker-compose.yml.bak-YYYYMMDD` first, checks the result with `docker compose config -q`, and puts the old file back with a warning if it would not validate; the update carries on either way. It leaves alone a compose file that already has an `x-logging:` block, a service that sets its own `logging:`, and a web container whose `environment:` is written on one line (the updater then tells you to add the three settings by hand). A compose file with Windows line endings is not changed, and the updater says so: convert it with `sed -i 's/\r$//' docker-compose.yml` (or `dos2unix docker-compose.yml`) and run `./update.sh` again. `update.ps1` does not make these changes; a fresh install with the 2.20.2 installer already has them.
 
 **One-time step for installs made before v2.13.** The updater that adds
 the `flow` service is itself new, and the copy already in your install
@@ -1207,14 +1240,21 @@ You can also **download** backups to your local machine for offsite storage.
 
 Click **Restore from File**, confirm the warning, then select a `.sql.gz` backup file. This will **overwrite all current data** in the database.
 
+- A restore is **all or nothing**. It runs as one database transaction: if anything fails, the database is left exactly as it was and the page says "Restore failed and was rolled back; the database is unchanged." followed by the reason.
+- The file is checked before anything is changed. A file that is not a valid gzip archive, that stops part-way, or that contains psql client commands (which a Port-Sight backup never holds) is refused with a message saying why.
+- A backup from an **older** version restores into a newer installation, and Port-Sight brings the database up to date by itself right after the restore, with no restart.
+- A backup from a **newer** version than the one running is restored with a warning on the page: upgrade Port-Sight to that version, then restart the backend.
+- The upload limit is **1 GB** compressed, and the web container now really accepts that much (it accepted only 500 MB before 2.20.2 and refused a large backup before Port-Sight saw it). A reverse proxy of your own in front of Port-Sight has its own upload limit, which must allow 1 GB too.
+
 ### What backups include
 
-Database backups cover all application data: switches, interfaces, poll history, users, settings, licenses, filter profiles, flags, and VLANs.
+Database backups cover all application data: switches, interfaces, poll history, users, settings, licenses, filter profiles, flags, and VLANs. Network maps, including the images uploaded to them (stored in the database from 2.20.2 on, so they survive updates), and outages with their attachments are included too. An image uploaded before 2.20.2 may show "Missing: upload again" in the map editor's asset list; upload the same file again to restore it everywhere it is used.
 
 ### What backups do NOT include
 
 - **TLS certificates** in the `certs/` folder — back these up manually
 - **`.env` configuration** (database passwords, encryption keys, CORS settings) — document or save separately
+- **The assistant's read-only data views** - Port-Sight rebuilds them at every start and after every restore
 - **Docker volumes and images** — managed by Docker, not the application
 
 ### Disaster recovery
@@ -1304,6 +1344,8 @@ docker compose exec backend env | grep CREDENTIAL_ENCRYPTION_KEY
    to confirm polling works before considering the DR complete.
 
 #### Symptom: polls fail with "Config error" after restore
+
+Poll History shows "Config error: the stored SNMP credentials of this switch cannot be decrypted with this server's CREDENTIAL_ENCRYPTION_KEY. ..." It is treated as a fault of the installation, not of the devices: the availability report does not show these switches as down.
 
 Work through this in order:
 
@@ -1473,7 +1515,7 @@ Check the frontend container logs for the entrypoint message:
 ```bash
 docker compose logs frontend | head -5
 ```
-You should see either `SSL certificates found` or `No SSL certificates found`.
+You should see `SSL certificates found`, `No SSL certificates found`, or `HTTPS is OFF: the certificate pair ... cannot be used: <reason>`. The last one means the files are there but nginx cannot use them (mismatched, passphrase-protected or not PEM); the container serves plain HTTP until you replace them.
 
 #### The browser still shows the old certificate after a renewal
 

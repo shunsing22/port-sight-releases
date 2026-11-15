@@ -12,6 +12,212 @@
 set -eu
 
 RELEASES_URL="https://raw.githubusercontent.com/shunsing22/port-sight-releases/main"
+
+# -- Compose-file patches (v2.20.2) -----------------------------------------
+# update.sh never re-downloads docker-compose.yml, so a change to the shipped
+# compose file reaches an existing install only through a small idempotent
+# patch here (same approach as add_flow_collector below). Each patch: finds
+# out whether it is needed (a no-op prints nothing and writes nothing), takes
+# a dated .bak copy once, edits with awk, validates the result with
+# "docker compose config -q" and puts the old file back if that fails -- an
+# update is never blocked and a compose file is never left broken.
+# These functions take the compose file as an optional argument so they can be
+# tested alone: PORT_SIGHT_UPDATER_SOURCE_ONLY=1 makes this script stop here
+# when sourced.
+
+# 0 when the file may be patched. Windows line endings and a file that does
+# not validate before the patch are left alone (say why, once).
+_compose_patchable() {
+  local f="$1" total plain
+  total="$(wc -c < "$f")"
+  plain="$(tr -d '\r' < "$f" | wc -c)"
+  if [ "$total" -ne "$plain" ]; then
+    echo "  Note: $f has Windows line endings; not patched automatically (see docs/docker-deployment.md)."
+    return 1
+  fi
+  if command -v docker >/dev/null 2>&1 && ! (cd "$(dirname "$f")" && docker compose -f "$(basename "$f")" config -q) >/dev/null 2>&1; then
+    echo "  Note: $f does not validate as it is; not patched. Check it with 'docker compose config'."
+    return 1
+  fi
+  return 0
+}
+
+# Replace the file with the patched copy $2, keep a dated backup once per day,
+# validate, and restore on failure. $3 = what was added (for the message).
+_compose_apply() {
+  local f="$1" n="$2" what="$3"
+  local bak keep
+  bak="$f.bak-$(date -u +%Y%m%d)"
+  if [ ! -s "$n" ]; then
+    echo "  WARNING: patching $f ($what) produced an empty file; left it unchanged." >&2
+    rm -f "$n"
+    return 1
+  fi
+  if cmp -s "$f" "$n"; then
+    rm -f "$n"
+    return 0
+  fi
+  keep="$f.prepatch.$$"
+  cp -p "$f" "$keep"
+  [ -e "$bak" ] || cp -p "$f" "$bak"
+  cat "$n" > "$f"
+  rm -f "$n"
+  if command -v docker >/dev/null 2>&1 && ! (cd "$(dirname "$f")" && docker compose -f "$(basename "$f")" config -q) >/dev/null 2>&1; then
+    cat "$keep" > "$f"
+    rm -f "$keep"
+    echo "  WARNING: the automatic change to $f ($what) did not validate; restored the previous file." >&2
+    echo "  The update continues. See docs/troubleshooting.md or ask support." >&2
+    return 1
+  fi
+  rm -f "$keep"
+  echo "  Added $what to $f (backup: $bak)."
+}
+
+# The frontend container needs HTTPS_PORT (for its HTTP-to-HTTPS redirect),
+# TRUSTED_PROXY_CIDRS and HSTS_MAX_AGE from its environment.
+# shellcheck disable=SC2120  # the optional file argument is for tests
+add_frontend_environment() {
+  local f="${1:-docker-compose.yml}"
+  [ -f "$f" ] || return 0
+  local scan has_env style inline found m_https m_trust m_hsts
+  scan="$(awk '
+    /^[^ #]/ { in_svc = ($0 ~ /^services:/); in_front = 0; in_env = 0; next }
+    in_svc && /^  [^ #][^:]*:/ {
+      in_front = ($0 ~ /^  frontend:[ \t]*(#.*)?$/); in_env = 0
+      if (in_front) found = 1
+      next
+    }
+    in_front && /^    environment:/ {
+      has_env = 1; in_env = 1
+      rest = $0; sub(/^    environment:[ \t]*/, "", rest)
+      if (rest != "" && rest !~ /^#/) inline = 1
+      next
+    }
+    in_front && /^    [^ #]/ { in_env = 0 }
+    in_front && in_env {
+      if ($0 ~ /^      - /) style = "list"
+      if ($0 ~ /^      (- *)?HTTPS_PORT[:=]/) have_https = 1
+      if ($0 ~ /^      (- *)?TRUSTED_PROXY_CIDRS[:=]/) have_trust = 1
+      if ($0 ~ /^      (- *)?HSTS_MAX_AGE[:=]/) have_hsts = 1
+    }
+    END {
+      printf "found=%d has_env=%d inline=%d style=%s m_https=%d m_trust=%d m_hsts=%d\n", found, has_env, inline, (style == "" ? "map" : style), !have_https, !have_trust, !have_hsts
+    }
+  ' "$f")"
+  eval "$scan"
+  [ "$found" -eq 1 ] || return 0
+  if [ "$m_https" -eq 0 ] && [ "$m_trust" -eq 0 ] && [ "$m_hsts" -eq 0 ]; then
+    return 0
+  fi
+  if [ "$inline" -eq 1 ]; then
+    echo "  Note: the frontend service in $f has an inline environment; add HTTPS_PORT, TRUSTED_PROXY_CIDRS and HSTS_MAX_AGE by hand (see docker-compose.prod.yml)."
+    return 0
+  fi
+  _compose_patchable "$f" || return 0
+
+  local https_default=443
+  grep -q 'PORT_SIGHT_CHANNEL: beta' "$f" && https_default=8443
+  local e1="" e2="" e3=""
+  if [ "$style" = "list" ]; then
+    [ "$m_https" -eq 1 ] && e1="      - HTTPS_PORT=\${HTTPS_PORT:-$https_default}"
+    [ "$m_trust" -eq 1 ] && e2="      - TRUSTED_PROXY_CIDRS=\${TRUSTED_PROXY_CIDRS:-}"
+    [ "$m_hsts" -eq 1 ] && e3="      - HSTS_MAX_AGE=\${HSTS_MAX_AGE:-31536000}"
+  else
+    [ "$m_https" -eq 1 ] && e1="      HTTPS_PORT: \${HTTPS_PORT:-$https_default}"
+    [ "$m_trust" -eq 1 ] && e2="      TRUSTED_PROXY_CIDRS: \${TRUSTED_PROXY_CIDRS:-}"
+    [ "$m_hsts" -eq 1 ] && e3="      HSTS_MAX_AGE: \${HSTS_MAX_AGE:-31536000}"
+  fi
+
+  awk -v has_env="$has_env" -v e1="$e1" -v e2="$e2" -v e3="$e3" '
+    function flush() { if (pend != "") { printf "%s", pend; pend = "" } }
+    function entries() { if (e1 != "") print e1; if (e2 != "") print e2; if (e3 != "") print e3 }
+    function emit_block() { print "    environment:"; entries(); inserted = 1 }
+    BEGIN { in_svc = 0; in_front = 0; inserted = 0; done = 0; pend = "" }
+    {
+      line = $0
+      top = (line ~ /^[^ #]/)
+      svc = (in_svc && line ~ /^  [^ #][^:]*:/)
+      if (top || svc) {
+        if (in_front && !has_env && !inserted) emit_block()
+        flush()
+        in_front = 0
+        if (top) in_svc = (line ~ /^services:/)
+        else if (line ~ /^  frontend:[ \t]*(#.*)?$/) in_front = 1
+        print line
+        next
+      }
+      if (in_front && !has_env && !inserted) {
+        if (line ~ /^[ \t]*(#.*)?$/) { pend = pend line "\n"; next }
+        if (line ~ /^    volumes:/) emit_block()
+        flush()
+        print line
+        next
+      }
+      print line
+      if (in_front && has_env && !done && line ~ /^    environment:/) { entries(); done = 1 }
+    }
+    END { if (in_front && !has_env && !inserted) emit_block(); flush() }
+  ' "$f" > "$f.new"
+  _compose_apply "$f" "$f.new" "the frontend's HTTPS_PORT / TRUSTED_PROXY_CIDRS / HSTS_MAX_AGE settings"
+}
+
+# Container logs are capped (json-file, 20m x 5 files) so they stop growing
+# without limit on the database's disk. A service that sets its own logging:
+# keeps it; a file that already has an x-logging: block is left alone.
+# shellcheck disable=SC2120
+add_log_rotation() {
+  local f="${1:-docker-compose.yml}"
+  [ -f "$f" ] || return 0
+  grep -q '^x-logging:' "$f" && return 0
+  grep -q '^services:' "$f" || return 0
+  _compose_patchable "$f" || return 0
+  awk '
+    function flush() { if (pend != "") { printf "%s", pend; pend = "" } }
+    function close_item() {
+      if (item && !has_log) print "    logging: *default-logging"
+      flush(); item = 0; has_log = 0
+    }
+    BEGIN { in_svc = 0; item = 0; has_log = 0; pend = "" }
+    {
+      line = $0
+      top = (line ~ /^[^ #]/)
+      svc = (in_svc && line ~ /^  [^ #][^:]*:/)
+      if (top || svc) {
+        close_item()
+        if (top) {
+          if (line ~ /^services:/) {
+            print "# Container logs are capped. Docker default json-file driver keeps"
+            print "# every line for ever, on the same disk as the database."
+            print "x-logging: &default-logging"
+            print "  driver: json-file"
+            print "  options:"
+            print "    max-size: \"20m\""
+            print "    max-file: \"5\""
+            print ""
+          }
+          in_svc = (line ~ /^services:/)
+        } else {
+          item = 1
+        }
+        print line
+        next
+      }
+      if (item) {
+        if (line ~ /^[ \t]*(#.*)?$/) { pend = pend line "\n"; next }
+        if (line ~ /^    logging:/) has_log = 1
+        flush()
+      }
+      print line
+    }
+    END { close_item() }
+  ' "$f" > "$f.new"
+  _compose_apply "$f" "$f.new" "log rotation (20 MB x 5 files per container)"
+}
+
+if [ "${PORT_SIGHT_UPDATER_SOURCE_ONLY:-0}" = "1" ]; then
+  return 0 2>/dev/null || exit 0
+fi
+
 INSTALL_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$INSTALL_DIR"
 
@@ -19,6 +225,9 @@ if [ ! -f docker-compose.yml ] || [ ! -f .env ]; then
   echo "Run this from your Port-Sight install directory (docker-compose.yml and .env not found in $INSTALL_DIR)." >&2
   exit 1
 fi
+
+# .env holds the database password and the signing/encryption keys: owner only.
+chmod 600 .env 2>/dev/null || echo "  Note: could not restrict .env to its owner (chmod 600 .env failed); do it by hand."
 
 # -- Channel + self-refresh (v2.13.0-beta.5) -------------------------------
 # A beta install (PORT_SIGHT_VERSION=beta in .env, or a beta compose file)
@@ -147,6 +356,8 @@ add_flow_collector() {
   fi
 }
 add_flow_collector || true
+add_frontend_environment || true
+add_log_rotation || true
 
 # The flow service's resource budget has been raised twice as real exporter
 # loads came in: 512m -> 1g in v2.13.0-beta.11 (one unsampled campus core at

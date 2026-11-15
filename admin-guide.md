@@ -37,11 +37,11 @@ The deployment guide is the reference for getting Port-Sight onto a server: the 
 Everything an installation needs lives in one folder: `/opt/port-sight` from the Linux and macOS installer (`/opt/port-sight-beta` for a beta installation), `C:\Port-Sight` from the Windows installer, or wherever you chose. It holds:
 
 - `docker-compose.yml`, which names the four containers: the web front end, the backend, the PostgreSQL database and the flow collector.
-- `.env`, the installation's settings and secrets. The installer generates it with random secrets.
+- `.env`, the installation's settings and secrets. The installer generates it with random secrets. On Linux and macOS it is readable only by its owner (mode 600): the installer, `update.sh` and the daily maintenance job set that every time they run. The Windows installer and `update.ps1` do not change file permissions, so limit access to the folder yourself.
 - `certs/`, where `cert.pem` and `key.pem` go when you enable HTTPS.
 - `update.sh` and `maintenance.sh` (`update.ps1` on Windows).
 
-The settings in `.env` you are most likely to touch are `HTTP_PORT`, `CORS_ORIGINS` (every address users type to reach Port-Sight), `ACCESS_TOKEN_EXPIRE_MINUTES` (section 2.4), `STRIP_SWITCH_DOMAIN` (show `sw1` instead of `sw1.example.com`), `FLOW_PORT` (section 7.5) and `PORT_SIGHT_VERSION` (section 1.4). The deployment guide's "Configuration Reference" describes each one.
+The settings in `.env` you are most likely to touch are `HTTP_PORT`, `CORS_ORIGINS` (every address users type to reach Port-Sight), `ACCESS_TOKEN_EXPIRE_MINUTES` (section 2.4), `STRIP_SWITCH_DOMAIN` (show `sw1` instead of `sw1.example.com`), `FLOW_PORT` (section 7.5) and `PORT_SIGHT_VERSION` (section 1.4). If Port-Sight sits behind your own reverse proxy, also set `TRUSTED_PROXY_CIDRS` (section 2.8). The deployment guide's "Configuration Reference" describes each one.
 
 After editing `.env`, apply it with `docker compose up -d` from the installation folder. `docker compose restart` does **not** re-read `.env`; a restarted container keeps the values it was created with.
 
@@ -76,6 +76,13 @@ The updater:
 Removing old images matters. Docker keeps every version you have ever pulled, about half a gigabyte per release, and a full disk stops PostgreSQL cold: the database container goes unhealthy and the stack stops with `dependency db failed to start`. Only Port-Sight's own unused images are removed; data volumes and other applications' images are never touched.
 
 Your data and settings survive an update. Database changes that a new version needs are applied automatically when the backend starts. An update restarts every container, so the web interface is unavailable for a minute, any SSH terminal session closes, and a backup or restore that is running at that moment is discarded rather than resumed.
+
+**The first update to 2.20.2 changes your `docker-compose.yml`.** The updater never downloads a new compose file, so on Linux and macOS `update.sh` adds two things to the one in your installation folder (it also sets `.env` to mode 600, section 1.1):
+
+- Settings for the web container: `HTTPS_PORT`, `TRUSTED_PROXY_CIDRS` and `HSTS_MAX_AGE`. They read their values from `.env`. With nothing set there, the visible changes are that the HTTP-to-HTTPS redirect now keeps your HTTPS port and that browsers are told to remember HTTPS (section 16.5 and the deployment guide's "Reverse Proxy and HTTPS").
+- A cap on container logs: 20 MB per file and 5 files per container. Without a cap Docker keeps every log line for ever, on the same disk as the database. A service that already sets its own `logging:` keeps it, and a file that already has an `x-logging:` block is left as it is.
+
+Before it changes anything the updater saves a dated copy next to the file (`docker-compose.yml.bak-YYYYMMDD`). It then checks the result with `docker compose config`; if the new file would not validate, it puts the old one back, prints a warning and carries on with the update. A compose file with Windows line endings is not changed, and the updater says so: convert it to Unix line endings and run `./update.sh` again, or add the lines by hand. If the web container's `environment:` is written on one line, the updater tells you to add the three settings yourself. `update.ps1` does not make these changes; an installation made with a 2.20.2 or later installer already has them.
 
 The long form, if you prefer to run the steps yourself:
 
@@ -115,7 +122,7 @@ sudo ./maintenance.sh install-cron "$PWD"
 
 ### 1.6 Backups
 
-**Admin > System > Backups** makes compressed copies of the whole database. A backup is a `.sql.gz` file named with the date and time, with the Port-Sight version written into its first line. It contains everything Port-Sight stores in the database: switches, interfaces and their history, poll results, tags and rules, maps, availability history, outages and their attachments, users, settings and the licence.
+**Admin > System > Backups** makes compressed copies of the whole database. A backup is a `.sql.gz` file named with the date and time, with the Port-Sight version written into its first line. It contains everything Port-Sight stores in the database: switches, interfaces and their history, poll results, tags and rules, maps and the images uploaded to them, availability history, outages and their attachments, users, settings and the licence.
 
 A backup does **not** contain:
 
@@ -124,6 +131,8 @@ A backup does **not** contain:
 - anything held only in memory, such as the flow collector's 15-minute window.
 
 Keep a copy of `.env` and `certs/` somewhere safe, apart from the server.
+
+Map images are stored in the database from 2.20.2 on, so they are in every backup and survive updates. Before that they were kept in a folder outside any Docker volume: every update deleted them and a backup never held them. An image uploaded before 2.20.2 may show **Missing: upload again** in the map editor's asset list; upload the same file again and every map that uses it shows it again (section 7.1). A backup also leaves out the assistant's read-only data views (section 10.2): Port-Sight rebuilds them at every start and after every restore.
 
 **Creating a backup.** **Create Backup** starts a background job and the page shows its progress ("850 MB written"). The dump streams straight to disk, so a database of several gigabytes takes minutes rather than timing out; reloading the page while it runs picks the progress up again. Only one backup or restore runs at a time.
 
@@ -142,10 +151,15 @@ Scheduled runs, pushes, connection tests and host key resets are all recorded in
 
 ### 1.7 Restoring a backup
 
-**Restore from File** replaces **all** current data with the contents of a `.sql.gz` backup file. The page asks you to confirm before it lets you choose the file. The restore runs as a background job with live progress; other database connections are closed while it runs, and it stops at the first error. The largest file accepted is 1 GB compressed. The uploaded file is removed afterwards and is not added to the backup list.
+**Restore from File** replaces **all** current data with the contents of a `.sql.gz` backup file. The page asks you to confirm before it lets you choose the file. The restore runs as a background job with live progress, and other database connections are closed while it runs. The largest file accepted is 1 GB compressed (the web server accepts up to 1.1 GB, so a file under the limit is never cut off on the way in). The uploaded file is removed afterwards and is not added to the backup list.
+
+**A restore is all or nothing.** It runs as one database transaction and stops at the first error. If anything fails, the database is left exactly as it was and the page says so: "Restore failed and was rolled back; the database is unchanged." followed by the database's reason.
+
+**The file is checked before anything is changed.** Port-Sight reads the whole file first and refuses it, leaving the database alone, when it is not a valid gzip archive ("File is not a valid gzip archive"), when it stops part-way ("The backup file ends inside a quoted string, a comment or COPY data: it is cut short."), or when it contains psql client commands, which a Port-Sight backup never holds ("The backup file is not a plain pg_dump file: line N holds a psql command (a backslash outside any quoted text). Port-Sight refuses files that carry psql commands."). The check is not a substitute for trust: a file is still SQL that runs with the application's database rights, so restore only files made by Port-Sight's Backups page or by `pg_dump`.
 
 - Restoring needs a valid licence or an active trial. With an expired licence the button is disabled.
-- A backup made on a different version restores, and the page then says so: "Restore succeeded, but the backup was created on vX and this instance is running a different version." Run the same version the backup came from, or a newer one, so the database is brought up to date when the backend starts.
+- **A backup from an older version** restores into a newer installation. Port-Sight brings the database up to date by itself right after the restore, with no restart: the new tables, columns and the assistant's data views are created. If that last step fails, the page says "Database restored, but bringing it up to this version failed (...). Restart the backend now." and a restart finishes the job.
+- **A backup from a newer version** than the one running is restored, but the page warns you: "Restore succeeded, but the backup was created on vX.Y.Z, a newer version than this instance. Upgrade Port-Sight to that version, then restart the backend." Do that before you rely on the data; the older program may not understand a newer database.
 - After a restore, sign in again: the users, passwords and settings are the backup's.
 
 To move Port-Sight to a new server, or rebuild after losing one, follow the deployment guide's "Disaster recovery" procedure. The short version: install fresh, copy the old `.env` (at least `CREDENTIAL_ENCRYPTION_KEY` and `SECRET_KEY`) into place before starting the stack, start it with `docker compose up -d`, then restore the backup and poll one switch to prove it.
@@ -155,7 +169,7 @@ To move Port-Sight to a new server, or rebuild after losing one, follow the depl
 `CREDENTIAL_ENCRYPTION_KEY` in `.env` encrypts every secret Port-Sight stores in the database: SNMP community strings and SNMPv3 passwords, the LDAP bind password, the SAML service provider key, the mail server password, the SFTP password or key, the Catalyst Center service account password and the assistant's API key. The installer generates a new random key for every installation.
 
 - **Never change it on a running installation.** The secrets already stored cannot be read with a different key.
-- **A backup does not carry it.** Restoring onto a server with a different key brings every row back, but every poll fails with "Config error" because the SNMP credentials cannot be decrypted. Copy the old key into the new server's `.env` and run `docker compose up -d --force-recreate backend`; check it with `docker compose exec backend env | grep CREDENTIAL_ENCRYPTION_KEY`.
+- **A backup does not carry it.** Restoring onto a server with a different key brings every row back, but every poll fails because the SNMP credentials cannot be decrypted: Poll History shows "Config error: the stored SNMP credentials of this switch cannot be decrypted with this server's CREDENTIAL_ENCRYPTION_KEY. ..." and the rest of the sentence says to restore the original key or enter the credentials again. This is a fault of the installation, not an outage: the heartbeat and the poll record no observation for those switches, so the availability report does not show them (or the fleet) as down, and the backend logs one line per heartbeat pass saying how many switches were skipped. Copy the old key into the new server's `.env` and run `docker compose up -d --force-recreate backend`; check it with `docker compose exec backend env | grep CREDENTIAL_ENCRYPTION_KEY`.
 - **If the old key is lost**, restore anyway: everything else comes back. Then re-enter the SNMP credentials (the bulk **Edit selected** dialog in section 3.4 does many switches at once) and the other secrets listed above; they are encrypted again with the new key.
 
 `SECRET_KEY` signs sign-in tokens. Changing it signs everybody out; nothing else is lost.
@@ -205,7 +219,7 @@ Port-Sight accounts come from three places: local accounts you create, LDAP or A
 
 There are two roles, **admin** and **user**. There is no read-only or viewer role.
 
-- **Users** can read every report, map and dashboard, use Find Host, write interface notes, save their own Report Builder reports, keep their own Capacity Trends boards, and use the assistant if it has been opened to all users. They can log outages only when the outage write role allows it (chapter 9).
+- **Users** can read every report, map and dashboard, see end-of-life dates and badges (only admins edit them), use Find Host, write interface notes, save their own Report Builder reports, keep their own Capacity Trends boards, and use the assistant if it has been opened to all users. They can log outages only when the outage write role allows it (chapter 9).
 - **Admins** can do all of that, plus everything under **Admin** in the sidebar: switches, polling, tags and tag rules, map editing, maintenance windows, settings, users, backups, the licence and the audit log. Admin-only actions inside shared pages (the E911 tab, acknowledging link events, marking maintenance, deleting an outage) are hidden from users and refused by the server if attempted.
 
 Non-admins do not see the Admin section of the sidebar at all, and the command palette (Ctrl+K) lists admin pages only for admins.
@@ -221,6 +235,7 @@ Port-Sight will not let you lock yourself out: the **last active admin** cannot 
 To create a local account, click **Add User** on User Management and give an email address, a username, a password and, if wanted, admin rights. LDAP and SAML accounts are not created here; they appear automatically the first time the person signs in.
 
 - **Password rule:** at least 12 characters. There is no complexity rule and no expiry.
+- **Username rule:** up to 100 characters, no `@` and no spaces, and unique ignoring letter case (`Alice` and `alice` are one name; email addresses are unique ignoring case too). A name that breaks the rule is refused with "Username cannot contain @ or spaces", and a name already taken with "A user with that email or username already exists" (new account) or "Username already in use" (rename). The first-administrator setup page applies the same rule. The reason is that Port-Sight reads `name@domain` typed at sign-in as a directory sign-in. Accounts created before 2.20.2 with an `@` in the name keep working: when no directory accepts `name@domain`, Port-Sight tries the local account whose whole name is that text, so an administrator who was created that way can sign in again by typing the full name. Such an account can still be edited; only a changed name is checked against the rule.
 - **Must change password** is ticked by default for a new account: at first sign-in the person is taken straight to the Change Password page and cannot go elsewhere until they have chosen their own.
 - **Resetting a password** from User Management signs that person out everywhere: every session they had stops working, and they sign in with the new password. Tick **must change password** as well if you want them to choose their own afterwards.
 - **Changing your own password** (the **Change Password** link at the bottom of the sidebar) keeps your current session and signs out your other sessions. It is offered for local accounts only; LDAP and SAML passwords belong to the directory or identity provider.
@@ -230,7 +245,7 @@ To create a local account, click **Add User** on User Management and give an ema
 
 A sign-in lasts a fixed time from the moment of signing in, then the person is sent back to the login page, returning to the page they were on. There is no idle timeout and no "remember me". The length is `ACCESS_TOKEN_EXPIRE_MINUTES` in `.env`: the installer writes **480** (8 hours). If the line is missing from `.env`, the compose file falls back to 60. Change it and run `docker compose up -d`.
 
-**Sign-in protection.** Five failed sign-ins from one address within 15 minutes block further attempts from that address for 15 minutes ("Too many failed login attempts"), even with the right password. The count is per address, not per account, and a restart of the backend clears it. A failed sign-in is answered in the same time whether or not the username exists.
+**Sign-in protection.** Five failed sign-ins from one address within 15 minutes block further attempts from that address for 15 minutes ("Too many failed login attempts"), even with the right password. The count is per address, not per account, and a restart of the backend clears it. The address is the one the web container measured for the connection: a browser cannot change it by sending its own `X-Forwarded-For` header. Behind your own reverse proxy, see section 2.8. A failed sign-in is answered in the same time whether or not the username exists.
 
 ### 2.5 LDAP and Active Directory
 
@@ -238,17 +253,17 @@ A sign-in lasts a fixed time from the moment of signing in, then the person is s
 
 - **Display name**, and a **Domain suffix** such as `example.com`.
 - **Priority** (lower is tried first) and an **Enabled** switch.
-- **Server**: one domain controller, or several separated by commas, used as a pool.
+- **Server**: one domain controller, or several separated by commas, used as a pool. Port-Sight makes one pass over the list and skips a server that does not answer for the rest of that sign-in.
 - **Port**: 389, or 636 when **Use TLS** is ticked. **Use TLS** means LDAPS; StartTLS is not offered. With TLS off the page warns that credentials cross the network in plain text.
 - **Verify certificate** and a **CA certificate** box (paste the PEM text, or give a path on the server). Leave verification off only on a closed management network.
 - **Bind DN** and **bind password**: a service account that can search the directory. The bind password is stored encrypted and never shown again; leave it blank when editing to keep the stored one.
 - **Base DN**, **User filter** (default `(sAMAccountName={username})`), **Username attribute** (`sAMAccountName`) and **Email attribute** (`mail`).
-- **Access group DN** and **Admin group DN**.
+- **Access group DN** and **Admin group DN**. A group name may contain parentheses, for example `CN=Net Admins (East),OU=Groups,DC=example,DC=com`.
 
 How sign-in is routed:
 
 - A username typed as `user@example.com` is tried only against the configuration with that suffix, and never falls back to a local account.
-- A bare username is tried against each enabled configuration in priority order. A configuration where the user does not exist, or whose server cannot be reached, passes to the next; a wrong password stops at once. If no directory knows the name, a local account of that name can sign in.
+- A bare username is tried against each enabled configuration in priority order. A configuration where the user does not exist, or whose server cannot be reached, passes to the next; a wrong password stops at once. If no directory knows the name, a local account of that name can sign in. The same holds when no directory answers at all: local accounts, including the administrator you created at setup, still sign in. When every listed server of a directory is down, the attempt fails within seconds (before 2.20.2 a sign-in could hang for ever); a directory that accepts the connection and then stops answering is given up on after 30 seconds. Each directory that could not be reached is written to the audit log as `ldap_server_unreachable`, and a `name@domain` sign-in that no directory could answer shows "Directory service unavailable".
 
 Groups decide who gets in and who is an admin:
 
@@ -256,6 +271,7 @@ Groups decide who gets in and who is an admin:
 - With neither group set, nobody can sign in through that configuration ("Not authorized for this application"). Set at least one.
 - Nested groups count (Active Directory's in-chain matching is used).
 - Admin rights for directory users are re-applied from the admin group at every sign-in. User Management shows "Managed by AD" instead of an admin checkbox for them, because a change made there would be overwritten at their next sign-in.
+- **Email addresses.** A directory user's email comes from the **Email attribute**. If another account already has that address (often the same person's local account), the directory user still signs in and the address is simply not stored a second time. A directory user with no email at all can sign in, and can be edited and deactivated on User Management.
 
 **Test** (on an existing configuration) runs four checks and reports each: the service account bind, a user search, whether the access and admin group DNs exist, and, if you type a sample username, that user's DN and the role they would get (admin, user, or no access). Run it after every change.
 
@@ -277,6 +293,9 @@ The login page always has the username and password boxes, which serve local and
 ### 2.8 When someone cannot sign in
 
 - **"Too many failed login attempts"**: the address is blocked for 15 minutes after five failures (section 2.4). Wait, or restart the backend to clear it.
+- **One person's lockout blocks everybody, or every audit log entry shows the same address.** Port-Sight sits behind your own reverse proxy or load balancer, so every connection reaches the web container from the proxy's address. Port-Sight ignores an `X-Forwarded-For` header sent by a browser (otherwise anyone could choose the address the lockout and the audit log use), so it has to be told which proxies to believe. Set `TRUSTED_PROXY_CIDRS` in `.env` to the proxy's address or range, for example `10.1.2.3,10.1.4.0/24`, and run `docker compose up -d`. `docker compose logs frontend` then shows `Trusting X-Forwarded-For from: ...`. List only proxies you run: a listed address is believed.
+- **Directory sign-ins fail but local accounts work**: none of the directory servers answered. Look in the audit log for `ldap_server_unreachable`, then run **Test** (section 2.5). A `name@domain` sign-in shows "Directory service unavailable" while that lasts.
+- **A local account whose username contains `@`** (allowed before 2.20.2): type the whole name, `@` included. Port-Sight tries the directories first and, when none accepts it, signs in the local account with that exact name.
 - **A directory user is refused with correct credentials**: check that they are in the access or admin group, that at least one group DN is set, and that they typed the format the configuration expects (`name` or `name@example.com`). **Test** with their username shows the role they would get.
 - **Every directory sign-in fails**: run **Test**. A failed service account bind means the bind DN or password is wrong or the account is locked; a server that cannot be reached means a firewall or a wrong port (389 or 636).
 - **An SSO user arrives as a regular user when they should be an admin**: the admin group value does not match what the provider sends (a group name typed where the provider sends an object ID, for example). The audit log's `saml_access_denied` entries list what was received.
@@ -309,7 +328,7 @@ Also check that the switch reports a sensible `sysName`: Port-Sight names each s
 
 - **SNMPv3** is the recommended choice. Port-Sight uses the **authPriv** level only: a username, an authentication password and a privacy password are all required. Authentication is **SHA** (default) or **MD5**; privacy is **AES** (default, AES-128) or **DES**. SHA-2 and AES-256 variants are not offered. The SNMP port defaults to 161.
 - **SNMPv2c** takes a community string. It travels in clear text, so keep it to a protected management network. The assistant's diagnosis lists switches still on v2c.
-- All SNMP credentials are stored encrypted with the installation's encryption key (section 1.8). They are never returned by the API or shown again; an edit form shows them as already set, and you type a new value only to change it.
+- All SNMP credentials are stored encrypted with the installation's encryption key (section 1.8). They are never returned by the API or shown again; the edit dialog does not fill them in. Its three secret boxes (community string, SNMPv3 authentication password and privacy password) start empty. A box that says **Stored - leave blank to keep** has a value stored, and leaving it empty keeps that value; **Not set** means none is stored; typing a value replaces what is stored.
 
 ### 3.3 Adding switches
 
@@ -331,6 +350,8 @@ The licence's switch limit (chapter 13) counts active, non-archived switches. Wh
 ### 3.4 Editing one switch or many
 
 A row's **Edit** changes the IP address, SNMP port, SNMP settings and location. Location and asset tag can also be edited in place by clicking them in the list.
+
+**Secrets when editing.** A blank secret box is never sent, so saving a switch without typing in a box keeps the stored value. Changing the SNMP version needs the new version's credentials in the same save: the dialog refuses with "SNMPv2c needs a community string." or "SNMPv3 needs an auth password and a priv password." (and "SNMPv3 needs a username." when the username is empty). The server also refuses an empty or whitespace-only secret in any request; in **Edit selected** a blank box simply means **Leave as is**. Before 2.20.2 the masked box held a placeholder value, and clicking into it and saving could blank the stored password. If a switch started failing authentication after an edit made on an earlier version, enter its credentials again and poll it.
 
 **Edit selected** changes many switches at once. Tick the rows, click it, and change any of: device role (section 3.10); SNMP version, port, community string, SNMPv3 user, protocols and passwords; site; location; polling on or off; tags to add or remove. Every field starts as **Leave as is**, and only the fields you change are applied, so you can rotate credentials across half the fleet without touching anything else. Name, IP address and asset tag are per device and are not offered. The same checks as the single form apply, and the audit log records one entry per switch. Use **Poll Selected** afterwards to prove new credentials.
 
@@ -403,13 +424,20 @@ Every figure in Port-Sight comes from SNMP polls. The user guide's chapter 8 Pol
 
 Every interface not on a map or tracked is updated by the interface poll only.
 
+What a poll will and will not save:
+
+- **Last change dates after a long uptime.** A switch that has been up for more than 248 days now gets correct "last changed" dates for its ports. Before 2.20.2 the values were read as zero after day 248 of uptime, and after the uptime counter wrapped (at about 497 days) new dates came out 497 days too early. After the first polls on 2.20.2 some "unused since" dates therefore move forward to the true date. A port counts as changed only when the switch reports a different value than at the previous poll.
+- **An incomplete SNMP answer is not saved as fact.** A switch can stop answering part-way through a table. If the interface list itself is incomplete, the poll is recorded as failed with a message that names it ("Interface table walk incomplete: N of about M rows (reason); stored data left unchanged") and nothing stored is touched. If only some columns were incomplete, the poll succeeds, the previous values are kept for those columns, and Polling History shows a warning beside the successful poll, for example "Warnings: Incomplete SNMP walk, values kept from the previous poll: ifAlias, VLAN". A counter is a reading at one moment, so an incomplete counter walk leaves it out for that poll ("Warnings: Incomplete SNMP walk, no counter reading this poll: ifHCInOctets") instead of carrying an old value forward.
+- **Port descriptions in other character sets.** A description typed in Latin-1 or Windows-1252 (for example with an accented letter) now shows as text. It used to be stored as a hex dump.
+- **Credentials that no longer decrypt.** If the server's `CREDENTIAL_ENCRYPTION_KEY` is not the one the stored SNMP credentials were saved with, typically after a restore onto a new server, the poll fails with a message that says so and the availability report does not count it as an outage (sections 1.8 and 8.6).
+
 ### 4.2 Schedules
 
 On **Admin > Network > Polling**, tab **Schedule**:
 
-- **Interface polling.** **Polling Enabled**, then **Frequency** hourly, daily or weekly, an interval (every N hours or days), a day for weekly, and a start time. Hourly runs at fixed hours counted from the start hour: a start of 02:00 every 4 hours runs at 02:00, 06:00, 10:00, 14:00, 18:00 and 22:00. A fresh installation polls daily at 02:00. Most sites move to every one to four hours once the fleet is in.
+- **Interface polling.** **Polling Enabled**, then **Frequency** hourly, daily or weekly, an interval (every N hours or days), a day for weekly, and a start time. Hourly runs at fixed hours counted from the start hour: a start of 02:00 every 4 hours runs at 02:00, 06:00, 10:00, 14:00, 18:00 and 22:00. A fresh installation polls daily at 02:00. Most sites move to every one to four hours once the fleet is in. Under the form, a line such as **Runs every day at 02:00, 06:00, 10:00, 14:00, 18:00, 22:00.** lists the run times of the saved schedule, in the display timezone. **Every N hours** covers the whole day from the start hour and wraps past midnight: a start of 20:00 every 4 hours runs at 00:00, 04:00, 08:00, 12:00, 16:00 and 20:00. When 24 is not a multiple of N, the gap that ends at the start hour is shorter than the others (every 5 hours from 02:00 runs at 02:00, 07:00, 12:00, 17:00 and 22:00, then waits 4 hours), and the page says so. **Before 2.20.2 the run times earlier in the day than the start hour were skipped, so an installation with such a schedule polls more often after the update than it did before.** If that is too often, raise N or change the start hour and save. **Every N days** is a true N-day cadence, counted without a break from a fixed date (every 7 days is always a Monday). It used to follow the day of the month, so "every 2 days" ran on the 31st and again on the 1st. The largest values are 23 hours and 30 days. A schedule saved by an earlier version as every 24 hours or more keeps running once a day at its own start time, as it did before; the page says so and asks you to save it as Daily. If a stored schedule cannot be used at all (for example every 31 days), the page shows "The stored poll schedule cannot be used: ..." and polls run every day at 02:00 until you save a valid schedule.
 - **The interface schedule runs in the display timezone** (Settings, **General** tab), like the host tracking poll and backups; the form's label names that zone. Changing the display timezone moves the schedule with it. Installations that upgraded from a version before 2.20.1 ran this schedule on UTC; after the upgrade the same start time means that time in the display timezone.
-- **Hardware inventory.** Manual only, weekly, monthly (default, every 30 days) or quarterly, counted as an interval from when the backend started rather than at a fixed time. **Poll All Hardware Now** runs one at once.
+- **Hardware inventory.** Manual only, weekly, monthly (default, every 30 days) or quarterly. The next run is due that many days after the fleet's hardware was last polled, and the page shows it as **Next scheduled hardware poll:** with the date and time. It no longer depends on when the backend started: before 2.20.2 every restart or update began the count again, so an installation that updated more often than the interval never ran its scheduled hardware poll. The due time is kept across restarts and updates. A poll that is overdue, or has never run, starts a few minutes after the backend starts; if another poll is running at that moment, it tries again 15 minutes later. **Poll All Hardware Now** runs one at once.
 
 **Poll All Now** runs an interface poll of every active switch immediately. A switch's own **Poll** button, or **Poll Selected** on Switch Management, polls just those.
 
@@ -417,7 +445,7 @@ Only one fleet-wide poll (interface or hardware) runs at a time. Starting anothe
 
 ### 4.3 Concurrency, timeouts and cost
 
-- **Max concurrent polls** (Settings, **Polling** tab; default 25, range 1 to 200) is how many switches are polled at once. Raise it carefully: each concurrent switch costs memory on the server. The value is read at the start of every fleet poll, whether you start it from the Polling page or it runs on schedule.
+- **Max concurrent polls** (Settings, **Polling** tab; default 25, range 1 to 200) is how many switches are polled at once. Raise it carefully: each concurrent switch costs memory on the server. The value is read at the start of every fleet poll, whether you start it from the Polling page or it runs on schedule. A switch waiting for a free slot is not timed: its 120-second limit starts when it gets a slot. Before 2.20.2, with a low value, the switches at the back of the queue were recorded as "Poll timed out after 120s" before they had been tried.
 - Switches are started in batches of 15 with a short pause between batches, so a fleet poll does not look like a network scan to an intrusion detection system.
 - Each SNMP request waits 10 seconds and is retried once. These are fixed.
 - One failing switch never stops the others; its failure is recorded in Poll History and the poll carries on.
@@ -517,9 +545,11 @@ A tag of your own named `track` (interface scope, not reserved) has one special 
 
 The live **Pattern Test** panel shows what the rule would match as you type; save only when the matches are what you expect. Rules run after every poll, and **Apply Rules** runs them at once. Disabling or deleting a rule clears the tags it assigned. There is no rule priority: rules do not compete, each one simply adds its tag where it matches.
 
+A poll never takes over what a person entered. It never removes a tag a person assigned and never overwrites a note a person typed; a rule changes only the assignments it made itself. A manual `exclude` stays in force on a port that a rule also matches. The reason a rule gives for a tag, for example "Auto-uplink: Interface Name matched /^Po/" or "Auto-uplink: CDP/LLDP neighbor core-sw1", is kept apart from the person's note, in its own field that is rebuilt at every poll and cannot be edited. It is shown as a second, muted line under the person's note, and a CSV export puts both in the one Notes cell, the person's note first, then ` | `, then the explanation. Saving a rule checks its pattern and the pattern of every regex AND condition ("Invalid regex: ..." for one that does not compile or is longer than 500 characters). A pattern that takes too long to evaluate on a switch is skipped for that pass: the tags the rule already holds stay as they are and the backend log names the rule by number (never its pattern). The Pattern Test panel refuses such a pattern with "This pattern takes too long to run against your devices, so a rule using it would be skipped. Simplify it: a repeat inside a repeat, such as (a+)+, is the usual cause."
+
 ### 5.4 Who assigned a tag, and keeping a rule off
 
-Every assignment records its source: by hand, by a rule, by neighbour discovery (automatic uplinks), by the poller (phantom ports), automatically (maintenance for a switch that never polled), or by a maintenance window. Hover a tag chip on the switch page to see which, and when.
+Every assignment records its source: by hand, by a rule, by neighbour discovery (automatic uplinks), by the poller (phantom ports), automatically (maintenance for a switch that never polled, and the `admin-down` tag the poller puts on and takes off by itself; the poller never removes an `admin-down` tag a person assigned, and does not put it back where a person removed it), or by a maintenance window. Hover a tag chip on the switch page to see which, and when.
 
 Removing a tag that a rule, neighbour discovery or the automatic maintenance put on records a **kept off** marker for that port or switch and that tag, so it is not put back at the next poll. Clear the marker from the chip to let the rule apply again. Removing a tag you added by hand leaves no marker.
 
@@ -580,7 +610,7 @@ Network maps, Top Talkers and Link Events are described for everyday use in the 
 ### 7.1 Who can edit a map
 
 - **Editing** a map (create, unlock, add or move nodes and links, bind interfaces, set a link's subnets of interest and Remote ACL, upload icons, save, delete) requires an admin account.
-- **Map assets** (custom icons, backgrounds and legends) are uploaded from inside the map editor: PNG, JPEG, WebP or SVG, up to 2 MB each. Uploads are sanitised and identical files are stored once.
+- **Map assets** (custom icons, backgrounds and legends) are uploaded from inside the map editor: PNG, JPEG, WebP or SVG, up to 2 MB each. Uploads are sanitised and identical files are stored once. From 2.20.2 the images are stored in the database, so they survive updates and are in every backup. An image uploaded before 2.20.2 is imported from its old file at the first start when that file is still there; when it is not, the asset list shows **Missing: upload again** under it. Upload the same file again and every map that uses it shows it again.
 - **Viewing** the map list and any individual map is open to every signed-in user, the same as reports.
 
 ### 7.2 Map settings on the Maps and Links tab
@@ -745,12 +775,13 @@ The rule of thumb for what counts: the figure answers "how reliable is the netwo
 Port-Sight can send the availability PDF, the same document the report's PDF button produces, worded for people who do not run the network. Mail must be configured first (chapter 11).
 
 - **Once:** the **Email...** button on the report (admins) sends the current period to the addresses you type.
-- **On a schedule:** Settings, tab **Email**, card **Availability report by email**. **Send the availability report by email** (off by default), **Recipients**, **Covering** (previous quarter by default, or previous month, previous week, last 30 days), **Send** (quarterly by default, monthly or weekly), **Day** and **Hour** (in the display timezone). The card shows when it last sent and the last error, if any.
+- **On a schedule:** Settings, tab **Email**, card **Availability report by email**. **Send the availability report by email** (off by default), **Recipients**, **Covering** (previous quarter by default, or previous month, previous week, last 30 days), **Send** (quarterly by default, monthly or weekly), **Day** and **Hour** (in the display timezone). A weekly report set to Monday is sent on Monday (before 2.20.2 it was sent on Tuesday). The card shows when it last sent and the last error, if any.
 
 ### 8.6 When availability looks wrong
 
 - **A device shows down but it is up.** Availability measures reachability from the Port-Sight server with a single 3-second SNMP request and no retries. A firewall or ACL that rate-limits UDP 161 shows here first, as a device that flaps a few times a day with no reboot. A slow control plane can take longer than 3 seconds; the heartbeat does not retry, so that device's figure understates even while the interface poll, with its longer timeout, succeeds. Changed credentials keep it down until Port-Sight has the new ones.
 - **A wide range, hours between best and worst.** The only checks around that outage were four-hourly polls: the heartbeat was off, the outage predates it (replayed history), or Port-Sight itself was stopped across the gap.
+- **Polls fail with "Config error" after a restore onto a new server.** The stored SNMP credentials cannot be decrypted with this server's key (section 1.8). That is a fault of the installation, not of the devices: no downtime is recorded for those switches, so the report does not show the fleet as down. Restore the original key, or enter the credentials again.
 
 The troubleshooting guide has both under "A device shows down on Reports > Availability but it is up" and "Availability shows a wide range".
 
@@ -806,8 +837,10 @@ On **Admin > System > Settings**, tab **Assistant** (it has its own **Save assis
 
 Admins can ask questions the built-in tools do not cover ("which switches are still on SNMPv2?"). The assistant answers them with a read-only query over a **copy** of Port-Sight's data:
 
-- The copy is rebuilt at every start from the application's own data definitions, **minus every secret**: SNMP credentials, API keys, password hashes, LDAP, SAML and SSO secrets, mail and SFTP passwords, and licence material. Switches keep their SNMP version and port only, never community strings, SNMPv3 usernames or protocols. Users keep only their username, role, whether they are active, where the account came from, when it was created and their last sign-in. The settings, the licence, the LDAP, SAML and Catalyst Center configurations, SSH host keys and the assistant's own conversations are not in the copy at all.
-- A query is one read statement, checked before it runs, executed in a read-only transaction with a 5-second limit and a 500-row cap.
+- The copy is rebuilt at every start and after every restore from the application's own data definitions, **minus every secret**: SNMP credentials, API keys, password hashes, LDAP, SAML and SSO secrets, mail and SFTP passwords, and licence material. Switches keep their SNMP version and port only, never community strings, SNMPv3 usernames or protocols. Users keep only their username, role, whether they are active, where the account came from, when it was created and their last sign-in. The settings, the licence, the LDAP, SAML and Catalyst Center configurations, SSH host keys and the assistant's own conversations are not in the copy at all.
+- A query is one read statement, checked before it runs, executed in a read-only transaction with a 5-second limit and a 500-row cap. The database itself enforces the fence: the statement runs under a dedicated role, `portsight_assistant_ro`, which can read the assistant's views and nothing else in the database. The check before the run only filters the obvious; the role is what makes a mistake in it harmless.
+- Creating that role needs a database user that may create roles. On some managed PostgreSQL services the application's user may not. The data tool then reports itself unavailable ("The data tool is unavailable: ...") and the message gives the reason and the one statement a database administrator can run to create the role; it never runs unfenced. Everything else in the assistant keeps working.
+- A result row larger than 512 kB is left out, and the answer carries a note such as "1 row left out: larger than 512 kB", which the assistant passes on. A result whose rows add up to more than about 8 MB is cut short, like one that passes 500 rows.
 - The query is shown with the answer, and the result can be downloaded as CSV or PDF. Up to 100 rows go to the model so it can answer in words; the full result is only in the download.
 
 ### 10.3 What leaves your network
@@ -1006,7 +1039,7 @@ A switch also has its own **Asset Tag** on Switch Management (set when adding it
 - The page's summary gives the share of the fleet past end of life and the share reaching it within 12 months.
 - The badges appear on Switch Management (with EoL and EoL Soon filters and a CSV column), Hardware Assets, Fleet Overview, the switch inventory and the Report Builder.
 
-End-of-life records are admin-only, on the page and through the API.
+Every signed-in user can read end-of-life dates and see the badges (the badges and the Fleet Overview and Hardware Assets pages read `GET /eol`); only administrators can edit them, on the page and through the API.
 
 ---
 
@@ -1020,7 +1053,7 @@ Port-Sight only reads. It polls switches with SNMP read access and never writes 
 
 - Every stored secret is encrypted with the installation's key (section 1.8): SNMP communities and passwords, the LDAP bind password, the SAML service provider key, the mail password, the SFTP password or key, the Catalyst Center service account password and the assistant's API key.
 - User passwords are stored as bcrypt hashes, never in a recoverable form.
-- The `.env` file holds the encryption key, the token signing key and the database password. Keep it readable by root only, back it up apart from the server, and never put it in version control.
+- The `.env` file holds the encryption key, the token signing key and the database password. On Linux and macOS the installer, the updater and the daily maintenance job set it to mode 600 (readable by its owner only). Back it up apart from the server, and never put it in version control.
 
 ### 16.3 What the API never returns
 
@@ -1041,6 +1074,9 @@ Enable HTTPS by placing `cert.pem` (the server certificate followed by the inter
 - The **subject alternative name** is the field browsers check; a renewal request that omits it produces a certificate every modern browser rejects.
 - Serve the full chain. Browsers often hide a missing intermediate; command-line tools and integrations do not.
 - Public certificate lifetimes are shrinking toward 47 days. Plan for ACME automation: any client that can write the two files and run `docker compose restart frontend` works, with no change to Port-Sight.
+- A certificate pair that nginx cannot use (the key does not match the certificate, the key has a passphrase, a file is not PEM) no longer makes the web container restart in a loop. It logs `HTTPS is OFF: ...` with the reason (`docker compose logs frontend`) and serves plain HTTP until you replace the files and restart the container.
+- Browsers are told to remember HTTPS for one year (the HSTS header). `HSTS_MAX_AGE=0` in `.env` turns the header off, but a browser that already stored the rule keeps it until it expires. The HTTP-to-HTTPS redirect keeps your `HTTPS_PORT`. Port-Sight also sends `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN` and `Referrer-Policy: same-origin`.
+- Behind your own reverse proxy, set `TRUSTED_PROXY_CIDRS` so the lockout and the audit log see real client addresses (section 2.8).
 
 ### 16.6 Sign-in security
 
