@@ -150,7 +150,7 @@ At the very top of the Dashboard you will see:
 - A **last campus poll** indicator showing the date and time of the most recent poll across your environment. If this says "Never" then no successful poll has happened yet — that usually means you've just installed Port-Sight, you have no switches added, or polling is failing. (See the **Polling** chapter and the Admin Guide for troubleshooting.)
 - On the right side of the header, three controls:
   - A **Site tag filter** — explained in detail just below.
-  - A **days threshold dropdown** — choose 30, 60, 90, 120, 180, 240, or 365 days. This controls the "looking back" window used by every metric on the Dashboard. (See the Glossary entry for **days threshold**.)
+  - A **days threshold dropdown** — choose 30, 60, 90, 120, 180, 240 or 365 days, or **All Time**. All Time counts a port as used only while it is up; the Low Port Availability table has no All Time view and uses 120 days under it (section 3.7). This controls the "looking back" window used by every metric on the Dashboard. (See the Glossary entry for **days threshold**.)
   - A **Poll All Switches** button **`Admin only`** — kicks off a poll across every active switch immediately. This is useful when you've just added or rewired something and don't want to wait for the next scheduled poll. The button is greyed out if your license is expired or invalid.
 
 ### 3.2 The site tag filter
@@ -177,11 +177,13 @@ Below the header, the Dashboard shows four large summary cards that give you the
 
 Every figure on the Dashboard is about the **production fleet**: a device carrying the built-in **maintenance** or **non-production** tag, a device inside a maintenance window right now, or one carrying a tag your administrator listed as excluded (the same list the Availability report uses) is left out of every card, table and calendar on this page. Port figures count **switches only**: a firewall, router or wireless controller that Port-Sight polls (see *Device role* in the admin guide) has ports too, but they are not switch ports to plan with. A muted line under the cards says how many devices were left out and why, so the numbers never shrink silently. The Switches page and the reports still show every device.
 
+If the summary figures or the reload figures cannot be loaded, a red line at the top of the page says "Some dashboard figures could not be loaded:" followed by the reason, and the cards show a dash instead of numbers, never zeros. Reload the page to try again. A Top Interface Errors, Top Bandwidth or Low Port Availability table that fails to load is simply left out, as if it were empty.
+
 #### Total Switches
 
 The number of **managed switches in inventory** — meaning switches that exist in Port-Sight and haven't been marked inactive. The smaller text below the number tells you how many of those have been polled successfully (`X polled successfully`). If the two numbers don't match, some switches are failing to poll.
 
-Clicking this card takes you to the **Switch Management** page, where you can see and manage every switch.
+Clicking this card takes you to the **Switch Management** page, where you can see and manage every switch. If you are not an administrator, the card opens the **Switches** list instead.
 
 > **Note:** This metric counts each managed switch as **one entry**, regardless of whether it is a standalone switch or a stack of multiple physical chassis. A stack of five 3850s, for example, counts as one in this number — Port-Sight manages the stack as a single SNMP target. To see the actual physical chassis count (every individual switch in every stack), go to the **Fleet Overview** report instead.
 
@@ -199,13 +201,13 @@ The headline number of **unused ports** — physical ports that have not had any
 
 These are the ports you can most likely reclaim. They are not currently up, and they haven't been up at any point in the past N days, so it is reasonable to assume the device that used to be plugged in is gone.
 
-Clicking this card opens the **Report Builder** with a pre-built query that lists every unused interface across your environment, filtered by the same days threshold and site tag selection. From there you can sort, filter further, and export the list.
+Clicking this card opens the **Report Builder** with a pre-built query that lists every unused interface across your environment, filtered by the same days threshold and site tag selection. The list holds exactly the rows the card counts: ports that are not uplinks and not excluded, on devices whose role is Switch and that the Dashboard counts (not in maintenance or non-production). The query carries two conditions for this, **Device Role** and **Counted on the Dashboard**, described in the Report Builder chapter. With **All Time** chosen the card reads "Unused (All Time)" and the list is every port that is not up. From there you can sort, filter further, and export the list.
 
 #### % Unused
 
 The percentage of physical ports that are unused — exactly `Unused ÷ Total Ports × 100`, rounded to one decimal. This is the headline capacity-planning metric. If you have a healthy environment with most ports in use, this number will be small (5–15%). If it's high (40%+), you have either a lot of overcapacity or a lot of unused ports that could be reclaimed.
 
-Clicking this card takes you to the same Report Builder query as the Unused card.
+Clicking this card takes you to the same Report Builder query as the Unused card. It lists the same rows.
 
 ### 3.4 Top Interface Errors
 
@@ -226,6 +228,7 @@ Some things to know about this widget:
 
 - **Admin-down ports are excluded.** Some switch firmware reports phantom errors on ports that are administratively shut down. These would otherwise dominate this list and add no value, so they're filtered out.
 - **Half-duplex ports are excluded.** Half-duplex Ethernet by definition has collision-related errors as a normal part of operation. They're filtered out for the same reason.
+- **Retired interfaces are excluded.** A port that its switch no longer reports (a removed line card or FEX module, marked *no longer on this switch*) is not listed.
 - **The widget is hidden entirely if there are no errors anywhere.** A clean environment has no widget — that's by design, not a bug.
 - **The widget respects the site tag filter.** If you've selected a site tag, only interfaces on switches in that site are eligible.
 
@@ -248,7 +251,7 @@ Each row shows:
 
 Bandwidth is displayed in the most appropriate unit — Kbps, Mbps, or Gbps — based on the value. A 5 Gbps uplink will display as "5.0 Gbps", not "5,242,880 Kbps".
 
-The widget is hidden if no interfaces have meaningful traffic. It also respects the site tag filter.
+The widget is hidden if no interfaces have meaningful traffic. It also respects the site tag filter. Retired interfaces, ports that their switch no longer reports, are not listed.
 
 > **Note:** "Top bandwidth" usually means uplinks. Uplinks aren't filtered out of this widget the way they are from the Total Ports count — knowing which uplinks are getting the heaviest traffic is useful for capacity planning and identifying potential bottlenecks.
 
@@ -299,6 +302,8 @@ The table is hidden entirely if no switches are below the threshold — that's g
 
 Only devices whose role is **Switch** are listed. A firewall or router that Port-Sight polls is never "running out of switch ports", so it does not appear here even when most of its interfaces are unused; the Capacity Planner applies the same rule. Devices in maintenance or marked non-production are left out as well.
 
+The sub-line under the heading names the period the table really uses: after the threshold text it ends with "last 120 days" (or whatever days value the Dashboard is set to). This table cannot be calculated for All Time, so when the Dashboard is set to All Time it uses 120 days and the sub-line adds "(this view cannot show All Time)".
+
 > **Note:** Newly added switches do not appear in this list until they've been observed long enough for the data to be reliable. Specifically, if no interface on the switch has a state-change record older than the selected days threshold, the switch is skipped — there hasn't been enough time to draw meaningful "this port has been idle for X days" conclusions yet. Once the switch has been polled across the threshold window (e.g., 120 days for the default), it will start appearing here if it qualifies. This is **only** about new-switch onboarding — it does **not** affect switches that have been managed for a while and then reload. Port-Sight retains the full historical port-usage record across switch reloads, so a long-managed switch keeps its data even if it reboots.
 
 > **Note:** "Free" here uses the same definition as the Total Ports metric in the summary cards — uplinks, excluded ports, and phantom ports are filtered out. "Used" includes any port that is currently up *or* has had a state change within the configured days threshold. So a switch where most ports were active a few months ago will not appear in this list, even if many of those ports are physically disconnected today.
@@ -311,7 +316,7 @@ The bottom section of the Dashboard is the **Switch Reloads** view. This is wher
 
 #### Detection
 
-Port-Sight detects reloads automatically by watching the switch's **uptime counter**. Each time a switch is polled, its current uptime is recorded. When the next poll comes in and the uptime counter is *lower* than it was at the previous poll (which can only happen if the switch rebooted in between), Port-Sight registers that as a reload event. The "reloaded at" time is computed as the current poll time minus the new uptime, giving you a precise reload moment.
+Port-Sight detects reloads automatically by watching the switch's **uptime counter**. Each time a switch is polled, its current uptime is recorded. When the next poll comes in and the uptime counter is *lower* than it was at the previous poll (which can only happen if the switch rebooted in between), Port-Sight registers that as a reload event. The "reloaded at" time is computed as the current poll time minus the new uptime, giving you a precise reload moment. The uptime counter holds only about 497 days and then starts again from zero. Since 2.20.4 Port-Sight also reads the switch's SNMP engine running time at each poll and uses it to work out how many times the counter has started again, so a switch that has been up for years shows its real boot date, and a counter restart is never listed as a reload. Switches that do not answer that object behave as before. After the first poll on 2.20.4, the Last Reload of long-running switches moves back to the real date.
 
 This detection requires no special configuration on the switch — it works on any device that exposes `sysUptime` via SNMP, which is essentially every managed switch ever made.
 
@@ -338,7 +343,7 @@ The main visual is a **calendar view**, broken into one or more month tiles depe
 - **Yellow** — 1-2 reloads.
 - **Grey/dim** — no reloads.
 
-Today is highlighted with a faint outline.
+Today is highlighted with a faint outline. The days, and today, are those of the display timezone (Admin > Settings), the same zone the events table uses, so a reload just after midnight appears on the day shown in the table.
 
 Clicking a day with reload events filters the events table below to show only that day's reloads. A "Clear date filter" button appears at the top right of the calendar section so you can return to the full view.
 
@@ -397,7 +402,7 @@ The columns are:
 - **Unused** — total minus used. The candidates for reclamation on this switch.
 - **% Unused** — unused divided by total, shown with a colored badge. Higher percentages get more attention-grabbing colors.
 - **Last Polled** — the timestamp of the most recent successful poll. A red `✗` next to the timestamp means the most recent poll attempt failed.
-- **Last Reload** — the timestamp of the switch's last reboot. The text turns **red** if the reload is *older* than the days threshold (the switch has been stable for a long time). Recent reloads stay in the default gray.
+- **Last Reload** — the timestamp of the switch's last reboot. The text turns **red** if the reload is *older* than the days threshold (the switch has been stable for a long time). Recent reloads stay in the default gray. On a switch that has been up for more than 497 days this is the real boot date (see the Switch Reloads section of the Dashboard chapter); before 2.20.4 it could show the date the uptime counter last started again.
 
 Click any column header to sort by that column. Click again to flip the sort direction.
 
@@ -409,7 +414,9 @@ The header above the table holds several filter controls:
 
 The same days dropdown you saw on the Dashboard. Choices are 30, 60, 90, 120, 180, 240 days, **All Time**, or **Custom**. Choosing Custom lets you type any number of days. Whatever you choose here is remembered between page visits and shared with the Dashboard.
 
-> **Note:** The "All Time" choice means used ports include any port that has ever been up — there is no time limit. This will produce the *lowest* unused count, since any port that was ever connected counts as used. Use this when you want a "what is this switch ever capable of being used for" view rather than a "what is currently being used" view.
+> **Note:** The "All Time" choice means a port counts as used only while it is up now — past activity earns no credit. This produces the *highest* unused count, since every port that is not up right now counts as unused. Use this when you want every port that is not up right now, however recently it was used.
+
+**All Time stays All Time.** Opening Switch Detail (also from a link with an empty days value) or the Reclaim Report with All Time chosen keeps All Time; it is no longer turned into 120 days. Two views cannot show All Time, the Usage Trend and the Switch View. When your saved choice is All Time they show 120 days and say "All Time is not available here; showing 120 days." Your saved choice is not changed until you pick a threshold on that page.
 
 #### Label filter (site tags)
 
@@ -448,7 +455,7 @@ At the very top of the detail page, you'll see:
 Below the header is a small tab bar that lets you switch between different views of the same switch:
 
 - **Port Detail** — the default view, an interface-by-interface table (described below). This is what you'll use 95% of the time.
-- **Usage Trend** — a graph showing how active/used/total port counts have changed over time. See the [Reports](#6-reports-coming-soon) chapter for how to read it. The **Capacity Current** figures and the recommended size under the graph use the latest reading’s **Used** count, which is the same figure the Capacity Report shows, so the two pages agree (v2.15.16). A port counts as used if it is currently active (admin up + oper up) OR if its last state change falls within the **Days Threshold**; a change Port-Sight itself observes between two polls counts even when the switch’s own last-change counter did not move (v2.15.18). **Peak Active** is the highest up count inside the threshold window and **Active now** is the latest poll; the tile labels carry the threshold you have set. One thing to know when reading the graph: a reload resets every port’s last-changed time, so for one threshold window after a reload every port counts as used, which draws a plateau that ends in a cliff exactly one threshold after the reload. The page says so under the graph when the readings in that span show it. A supervisor failover restarts the uptime counter without taking any port down, so “last reload” moves but no plateau appears, and the note stays away.
+- **Usage Trend** — a graph showing how active/used/total port counts have changed over time. See the [Reports](#6-reports-coming-soon) chapter for how to read it. The **Capacity Current** figures and the recommended size under the graph use the latest reading’s **Used** count, which is the same figure the Capacity Report shows, so the two pages agree (v2.15.16). A port counts as used if it is currently active (admin up + oper up) OR if its last state change falls within the **Days Threshold**; a change Port-Sight itself observes between two polls counts even when the switch’s own last-change counter did not move (v2.15.18). **Peak Active** is the highest up count inside the threshold window and **Active now** is the latest poll; the tile labels carry the threshold you have set. One thing to know when reading the graph: a reload resets every port’s last-changed time, so for one threshold window after a reload every port counts as used, which draws a plateau that ends in a cliff exactly one threshold after the reload. The page says so under the graph when the readings in that span show it. A supervisor failover restarts the uptime counter without taking any port down, so “last reload” moves but no plateau appears, and the note stays away. Each point's total and used figures are counted from the same stored readings, under the exclusions and tags in force today. Excluding or un-excluding ports therefore recounts the whole history the same way, and the unused figure is never negative. A poll whose stored readings have been removed by retention shows its recorded total and no used figure.
 - **Switch View** — a graphical visualization of the switch's physical layout, showing each port as a colored cell. Useful for visualizing rack layouts. Only appears for switches whose model has a model definition in Port-Sight (most Cisco models do).
 - **Hardware** — chassis, modules, power supplies, and fans for this switch, populated by the hardware inventory polling. Useful for asset management and identifying installed network modules.
 
@@ -457,7 +464,7 @@ Below the header is a small tab bar that lets you switch between different views
 Every poll compares the switch's chassis serial numbers with what Port-Sight last saw. Stack members are identified by their own serials: Cisco stacks report one per member, and Dell N-series stacks, which report the current master's serial on every member, are read from Dell's per-unit table instead, so a reload that elects a different master is not a change. A change seen on two polls in a row (one sighting could be a bad read) pauses polling for that switch and shows an amber banner on this page — *Whole chassis swap*, *Stack member removed*, *Stack member replaced (RMA)* or *Stack composition changed* — with the serials kept, removed and added. You choose what the change means:
 
 - **Keep the data, retire what is gone** — for a member deliberately removed (a FEX unplugged from a Nexus, a stack member pulled) while the rest is the box you know. Nothing is deleted and the asset tag stays; a poll runs right away and the ports it no longer finds are marked *no longer on this switch* — left out of capacity, unused-port and VLAN counts, folded away in the table below, and brought back automatically if the hardware ever returns.
-- **Archive old, create new entry** — the switch was replaced by different hardware. The old record is archived with all its history; a new entry with the same name, IP and SNMP settings starts fresh (the asset tag is not carried over).
+- **Archive old, create new entry** — the switch was replaced by different hardware. The old record is archived with all its history; a new entry with the same name, IP and SNMP settings starts fresh (the asset tag is not carried over). A device role you set by hand is kept, and so are the switch tags a person assigned (the site tag, maintenance, non-production and your own tags). Tags that a rule or an automatic process put on the old record come back at the next rule pass or poll.
 - **Purge data, keep this switch entry** — the same entry, but every interface, poll history and component change history for it is **deleted** and polling starts over. Use this only when the old data is worthless.
 - **Acknowledge as RMA, keep data** — offered for a like-for-like swap: the new serials are accepted and nothing else changes.
 
@@ -472,7 +479,7 @@ Above the interface table is a row of filter controls:
 - **Uplinks / Excluded / Admin-down checkboxes** — same as on the Switches list, applied to which rows are shown in the table.
 - **Show only unused** — a more aggressive filter that hides everything *except* unused ports. Useful when you want a quick "which ports on this switch could be reclaimed?" view.
 - **Reclaim Report** button — opens the **Reclaim Report** for this switch, which is a printable list of ports that have been idle long enough to be candidates for decommissioning. See the [Reports](#6-reports-coming-soon) chapter.
-- **Export CSV** — exports the currently visible interface list to a CSV file you can open in Excel or share with colleagues.
+- **Export CSV** — exports the currently visible interface list to a CSV file you can open in Excel or share with colleagues. Text that comes from the device or from a person (names, descriptions, tags, notes) is protected against spreadsheet formulas like every other export: a value that starts with = + - or @ is written with a leading apostrophe.
 
 #### Interface table
 
@@ -490,7 +497,7 @@ Below the filters, the table shows every interface on the switch. The columns in
 - **Traffic** — average inbound/outbound bandwidth from the most recent poll, formatted with appropriate units (Kbps/Mbps/Gbps).
 - **Errors** — input/output error deltas from the most recent poll. Highlighted in red if non-zero.
 - **Tags** — colored tag pills for any tags assigned to this interface (uplink, exclude, wifi-ap, custom user tags, etc.).
-- **Notes** — free-form notes attached to the interface. A note you type is yours: a poll never changes it. When a tag rule or CDP/LLDP neighbor discovery tagged the port, its explanation (for example "Auto-uplink: CDP/LLDP neighbor core-sw1") appears as a second, muted line under your note. It cannot be edited and is rebuilt at every poll.
+- **Notes** — free-form notes attached to the interface. A note you type is yours: a poll never changes it. When a tag rule or CDP/LLDP neighbor discovery tagged the port, its explanation (for example "Auto-uplink: CDP/LLDP neighbor core-sw1") appears as a second, muted line under your note. It cannot be edited and is rebuilt at every poll. A port with a wireless access point is not tagged uplink and has no such line.
 
 Click any interface name to drill into the [interface detail page](#5-interfaces-coming-soon), which has its own bandwidth and error history charts.
 
@@ -576,7 +583,7 @@ If any rows had an unrecognized site tag name, they're added without a site tag 
 
 #### Removing a switch
 
-To remove a switch entirely, click the **Delete** button on its row. This permanently removes the switch and all of its historical poll data. You will be prompted to confirm before the switch is actually removed.
+To remove a switch entirely, click the **Delete** button on its row. This permanently removes the switch and all of its historical poll data. The tag assignments of its ports are removed with it. You will be prompted to confirm before the switch is actually removed.
 
 > **Note:** Deleting a switch is currently the only way to take a switch out of polling. There is no "pause polling" or "archive" option in the user interface. If you need to keep a switch in inventory through a temporary outage, the best workaround is to leave it as-is — the failed-poll indicator will appear until the switch comes back online.
 
@@ -735,6 +742,8 @@ The Switches page that you saw in Chapter 4 is one report among many. The sideba
 
 This chapter walks through each built-in report, what question it answers, and how to read it. The next chapter (6b) covers the two reports that work differently — **Port Search** and the **Report Builder** — because those let you ask your own questions instead of choosing from a fixed set.
 
+If a report's data cannot be loaded, the Fleet Overview, Inventory, Firmware, Capacity Planner, Availability and Link Events pages and the interface page show a red line with the reason and a **Retry** button instead of an empty table. An empty table therefore always means there is nothing to show.
+
 ### 6.1 Inventory vs. Capacity Planning
 
 The two report groups in the sidebar are organized around what you're trying to learn:
@@ -860,7 +869,7 @@ Emergency-call routing services (Microsoft Teams, Cisco Emergency Responder, any
 2. Open the E911 tab. The header shows how many switches have a MAC and how many are missing one (a switch gets its MAC on its first hardware poll; run **Poll Hardware** on a switch if it's missing).
 3. Use the search box to check a switch, then **Export CSV**. The file has three columns — MAC, Description, Location — in the format Teams and most LIS products accept directly.
 
-**Keeping it current.** After you export, Port-Sight remembers what you exported. When later hardware polls change the data — a new switch, a replaced chassis with a new base MAC, a changed location — a banner appears on the tab: *"N changes since your last E911 export."* Review and **Export CSV** again; the export itself records the new baseline and clears the banner. Nothing is emailed or pushed automatically; the export is always a deliberate admin action.
+**Keeping it current.** After you export, Port-Sight remembers what you exported. When later hardware polls change the data — a new switch, a replaced chassis with a new base MAC, a changed location — a banner appears on the tab: *"N changes since your last E911 export."* Review and **Export CSV** again; the export itself records the new baseline and clears the banner. Export CSV always writes the current rows: it reloads them just before writing the file, and the tab reloads each time you open it. If a location changed while you were exporting, nothing is recorded as exported and the tab shows "Locations changed while exporting. Export again." Export again to include the change. If the export could not be recorded at all, it says "The export could not be recorded. Reload the tab and export again." Nothing is emailed or pushed automatically; the export is always a deliberate admin action.
 
 The MAC exported is the switch's **base (chassis) MAC**, not a per-port MAC. A stack reports one MAC (the active member's); if the stack master changes, the next hardware poll updates it and the banner flags the change.
 
@@ -887,14 +896,14 @@ Below the site pills, the main panel lists every VLAN ID seen in the selected sc
 
 - **VLAN #** — the VLAN ID, in cyan monospace.
 - **Name** — the VLAN name. If different switches use different names for the same VLAN, you see one of them here plus an amber `⚠ N names` badge.
-- **Ports** — total ports across all switches that have this VLAN.
+- **Ports** — total ports across all switches that have this VLAN. A port counts when it is a present Ethernet port that is not an uplink and not excluded. The list that opens from a VLAN's port count (Port Search, Panel 3) holds exactly those ports, so the count and the list always agree.
 - **Star column** (per-site only) — for marking the canonical name (see below).
 
 **Click any VLAN row** to see the list of switches that have that VLAN configured, in a panel below the table. Click again to close.
 
 When a VLAN has multiple names within the selected site, the row is highlighted in amber and the `⚠ N names` badge is clickable. Clicking it expands sub-rows showing each name variant, how many ports use that name, and how many switches have that variant. Each variant row is also clickable and shows just the switches using that specific name.
 
-The **Conflicts only** toggle (visible when there's at least one conflict) collapses everything except the VLAN IDs with name disagreements. This is the right view when you're trying to clean up name drift across a site.
+The **Conflicts only** toggle (visible when there's at least one conflict) collapses everything except the VLAN IDs with name disagreements. This is the right view when you're trying to clean up name drift across a site. Only active, non-archived switches are looked at: a name that survives only on an archived or deactivated switch does not make a VLAN a conflict.
 
 #### Canonical names and mismatch detection
 
@@ -928,7 +937,7 @@ The Capacity Planner is the most opinionated report in Port-Sight. Instead of ju
 The math is built around two assumptions you control at the top of the page:
 
 - **Days threshold** — same idea as the Switches page. A port that has been "active" within the last N days counts as used. Anything older than that counts as available capacity, which the planner is willing to reclaim. The dropdown supports the standard windows (30 / 60 / 90 / 120 / 180 / 240 / All Time) plus a Custom option.
-- **Growth %** and **Switch cost** — set globally on the App Settings admin page. The growth percentage adds headroom on top of current usage before the planner picks a recommended size, and the switch cost is what each "saved switch" is worth in dollars. Both are shown in the page subtitle so you know what the current numbers are based on.
+- **Growth %** and **Switch cost** — set globally on the App Settings admin page. The growth percentage adds headroom on top of current usage before the planner picks a recommended size, and the switch cost is what each "saved switch" is worth in dollars. Both are shown in the page subtitle so you know what the current numbers are based on. Every signed-in user sees the same two figures, not only administrators.
 
 For each managed switch, the planner computes:
 
@@ -941,6 +950,8 @@ For each managed switch, the planner computes:
 - **Switch +/-** — same thing expressed in 48-port chassis units (positive = chassis you could remove, negative = chassis you'd need to add).
 - **Est. Savings** — `Switch +/-` × the per-switch cost from App Settings, when positive.
 - **Future OH** and **Future OH %** — what the headroom would look like if the recommended size were deployed, so you can sanity-check the recommendation has enough room to breathe.
+
+Above 288 ports the recommended size goes up in steps of 48 (336, 384 and so on), so it is never smaller than the target. When a switch needs more ports than it has (a negative Port +/-), Est. Savings shows no savings for that row.
 
 The **Last Reload** column lives between the switch name and the size columns. It's the same field you saw on the Switches page, in the same color scheme — green if the chassis was reloaded inside the threshold window, red if it's been longer than the threshold. The reload age matters here because if a switch was reloaded yesterday and the threshold is 90 days, the "Used" count is going to look artificially low for a while as ports re-learn activity.
 
@@ -962,7 +973,7 @@ The footer shows:
 
 #### Exports
 
-- **Export CSV** — emits one row per **selected** switch, with every column from the table.
+- **Export CSV** — emits one row per **selected** switch, with every column from the table. Negative figures such as Port +/- are written as plain numbers, so a spreadsheet can sum them (before 2.20.4 they were text with a leading apostrophe). Text from a device or a person is still protected against formulas.
 - **Export PDF** — generates a formatted PDF of the same selected rows, with the threshold, growth percentage, and switch cost printed in the header. This is the export to send to finance — it's designed to be readable on its own without you having to explain the columns.
 
 > **Use case:** "Can I make a financial case for consolidating Building C?" Apply the Building C label filter, set the threshold to 180 days (so you're not over-counting recent rebuilds), look at the totals footer, and the answer is right there in dollars. Export the PDF, attach it to the ticket.
@@ -984,7 +995,7 @@ The page has a fixed two-pane layout:
 
 #### Top controls
 
-- **Threshold** — the inactivity window. Same dropdown as everywhere else (30 / 60 / 90 / 120 / 180 / 240 / All Time). After changing the threshold, click **Apply** — the report doesn't auto-refresh on threshold change because pulling unused interfaces fleet-wide is more expensive than the other reports.
+- **Threshold** — the inactivity window. Same dropdown as everywhere else (30 / 60 / 90 / 120 / 180 / 240 / All Time). After changing the threshold, click **Apply** — the report doesn't auto-refresh on threshold change because pulling unused interfaces fleet-wide is more expensive than the other reports. All Time is kept as All Time when the page opens; it is not turned into 120 days.
 - **Include uplinks** — by default, ports tagged as uplinks are excluded from the reclaim list (you almost never want to "reclaim" an uplink). Check this box to include them.
 - **Include excluded** — by default, ports tagged with the built-in `exclude` tag are also hidden. Check this box to include them.
 - **Export CSV** and **Print / PDF** — appear once the report has been generated.
@@ -1044,7 +1055,7 @@ Port Search is the investigation tool. When you need to find every trunk port in
 
 At the top of the page is a standalone **Quick Port Finder** box. This is a shortcut for the most common question: *"does switch X have any available ports right now?"*
 
-Type a switch name or IP address. After at least one character, an autocomplete dropdown shows up to 8 matching switches with name, location, and IP. Select one, and Port-Sight immediately loads that switch's interfaces and identifies which ports are available — meaning not currently in use and not tagged as uplinks or excluded. A days threshold dropdown (30 / 60 / 90 / 120 / 180 / 240) controls how long a port must be inactive to count as available.
+Type a switch name or IP address. After at least one character, an autocomplete dropdown shows up to 8 matching switches with name, location, and IP. Select one, and Port-Sight immediately loads that switch's interfaces and identifies which ports are available — meaning not currently in use and not tagged as uplinks or excluded. A days threshold dropdown (30 / 60 / 90 / 120 / 180 / 240) controls how long a port must be inactive to count as available. If the switch's ports cannot be loaded, the finder shows the error with a **Retry** button instead of an empty table.
 
 The result is a small table showing the available ports with interface name, VLAN, description, and last active time, plus a count showing how many are free. This is the fastest way to answer a help-desk question like "I need a port in the server room — which switch has one open?"
 
@@ -1058,7 +1069,7 @@ A free-text regex search across interface attributes. You choose which fields to
 
 **Panel 2: Tags**
 
-Shows every interface tag configured in the system as a clickable badge. Click a tag to select it — Port-Sight loads all interfaces that have that tag. Click it again to deselect. Only one tag can be active at a time.
+Shows every interface tag configured in the system as a clickable badge. Click a tag to select it — Port-Sight loads all interfaces that have that tag. Click it again to deselect. Only one tag can be active at a time. The selected tag and VLANs are kept in the page's address, so the browser's Back button, a refresh and a copied link bring back the same selection and results.
 
 **Panel 3: VLANs**
 
@@ -1129,7 +1140,7 @@ The top of this tab shows a grid of report cards, each representing a common que
 | All Trunk Ports | Interfaces configured as 802.1Q trunks | per interface |
 | Down Ports (Admin Up) | Ports that are admin-up but operationally down | per interface |
 | Ports with Errors | Interfaces with input or output errors on last poll | per interface |
-| Failed to Poll | Switches whose last poll failed or never polled | per switch |
+| Failed to Poll | Switches whose last poll failed or never polled, counting only devices the Dashboard counts (not in maintenance or non-production) | per switch |
 
 Click **Run** on any card and the conditions are loaded into the Custom Query tab, the query executes, and you see the results immediately. From there you can refine the conditions, change the view mode, or save the report.
 
@@ -1142,7 +1153,7 @@ Below the canned report cards is the **Saved Reports** table. Every report you s
 - **Name** — hover to reveal a rename button (pencil icon). Click to rename inline.
 - **Created By** — who saved it.
 - **Last Run** — when the report was last executed (manually or by the nightly scheduler).
-- **Last Count** — the result count from the last run. This is the number that appears on the Dashboard card.
+- **Last Count** — the result count from the last run. This is the number that appears on the Dashboard card. It is the true number of matches, even when the page shows only the first 2,000 rows, and a run that fails leaves it unchanged. Only the person who saved the report, or an administrator, updates it: when someone else runs your report they see the rows, but the count stays as it was until the next refresh of saved reports.
 - **Mode** — per interface or per switch.
 - **Actions** — Run (executes the report), Edit (opens in Custom Query with the saved conditions), Delete.
 
@@ -1155,7 +1166,7 @@ Saved reports refresh automatically every night via the built-in scheduler. The 
 This is the query builder. You construct a report by adding one or more **conditions**, each with three parts:
 
 1. **Field** — what to filter on. Fields are grouped:
-   - *Switch:* Switch Name, Location, Model, Firmware Version, EoL Status, Last Poll Succeeded
+   - *Switch:* Switch Name, Location, Model, Firmware Version, EoL Status, Last Poll Succeeded, Device Role, Counted on the Dashboard (not in maintenance or non-production)
    - *Interface:* Interface Name, Description (alias), Description (ifDescr), Notes (your note and the automatic explanation, searched together), Port Speed, Port Mode, VLAN ID, Duplex, PoE Delivering
    - *Status:* Admin Status, Oper Status, Days Since Last Active, Is Uplink, Is Excluded, Is Admin Down, Custom Flag
    - *Tags:* Has Interface Tag, Has Switch Label, Has Site Tag
@@ -1176,12 +1187,16 @@ A **query mode** toggle at the top switches between:
 - **Port query** — searches across individual interfaces. All field groups are available. Results show one row per interface.
 - **Switch query** — searches across switches only. Only switch-level fields are available. Results show one row per switch.
 
+Two switch fields are new in 2.20.4. **Device Role** is the role shown on Switch Management (Switch, Firewall, Router, Wireless or Other); choose *is* or *is not* and a role. Use it to keep firewalls and routers out of a port report or to list only them. **Counted on the Dashboard (not in maintenance or non-production)** is Yes for the devices the Dashboard counts and No for the devices it leaves out (a device tagged maintenance or non-production, or inside a running maintenance window). A report that has both conditions, Device Role *is* Switch and Counted on the Dashboard *Yes*, matches what the Dashboard's Unused and % Unused cards count.
+
 Click **Run** to execute. Results appear in a sortable table below. From the results you can:
 
 - **Search/filter** the result set with a text box.
 - Toggle **quick filters** for Oper status (up/down), Admin status (up/down), VLAN, and visibility of uplinks/excluded/admin-down ports.
 - Switch the **result view** between interface view and switch view (switch view deduplicates to one row per switch with a port count).
-- **Export CSV** — downloads the filtered results.
+- **Export CSV** — downloads the filtered results. It holds the rows the page received, which is at most 2,000.
+
+**A run with more than 2,000 matches.** The page keeps at most 2,000 rows. When a run has more matches than that, a line above the table says, for example, "Showing the first 2,000 of 6,412 rows. The CSV holds the rows shown. Narrow the conditions to see the rest." (it says "switches" in a switch query), the row count in the header reads "2,000 of 6,412 rows", and a note beside the CSV button says "CSV holds the first 2,000 of 6,412 rows". Narrow the conditions and run again to export the rest. A saved report always stores the true number of matches, not 2,000.
 
 #### Saving a report
 
@@ -1223,7 +1238,7 @@ All three are created and managed from the same **Tags** admin page. The distinc
 
 Port-Sight ships with three reserved interface tags that have special meaning in the system:
 
-- **uplink** — ports tagged as uplinks are excluded from unused-port counts and hidden by default on the Switches page and Reclaim Report (unless you check the "Uplinks" toggle).
+- **uplink** — ports tagged as uplinks are excluded from unused-port counts and hidden by default on the Switches page and Reclaim Report (unless you check the "Uplinks" toggle). Port-Sight also tags a port uplink on its own when CDP or LLDP shows another switch or router on it; a wireless access point does not count. Before 2.20.4 every neighbour that advertised bridge or router capability, an access point included, made its port an uplink, so ports with access points left the unused-port and capacity figures. The 2.20.4 upgrade removes the automatic uplink tags from those ports (a tag a person or a rule assigned stays). Port totals on switches with access points therefore go up after the upgrade; this is the correction, not a change in the network.
 - **exclude** — ports tagged as excluded are hidden from all reports by default. Use this for management ports, stack links, or any interface you never want to see in reports.
 - **admin-down** — ports that are administratively shut down. Controlled by the "Admin-down" toggle on report pages.
 
@@ -1241,7 +1256,7 @@ The Tags page shows every tag in the system in a flat table. Three tabs at the t
 - The **tag name**.
 - The **scope** (Interface or Switch).
 - The **category** (Site, or blank for regular tags).
-- The **assignment count** — how many switches or interfaces currently have this tag.
+- The **assignment count** — how many switches or interfaces currently have this tag. For an interface tag the count equals the list that tag opens in Port Search: retired ports and ports on archived switches or switches with polling turned off are not counted.
 - **Actions**: Edit, Delete (disabled for reserved tags), and a Members button to manage assignments.
 
 #### Creating a tag
@@ -1454,7 +1469,7 @@ The **History** tab shows a record of every poll run — one row per switch per 
 
 - **Latest** (default) — shows only the most recent poll result per switch. This is the "is everything healthy right now?" view.
 - **24h / 3d / 7d / 30d** — shows all poll runs within that window.
-- **Custom** — date range picker for specific windows.
+- **Custom** — date range picker for specific windows. The two dates are whole calendar days in the display timezone (Admin > Settings), from the start of the first day to the end of the last, not in your browser's zone.
 
 **Status filter buttons** show the count of successes and failures in the current time range:
 
@@ -1865,6 +1880,8 @@ A wireless result from a Catalyst Center — a client connected over Wi-Fi rathe
 
 When two or more sources respond, a banner above the results reads either **Sources agree** — every source points to the same switch and port — or **Sources disagree — the host may have moved; newest first** — the sources point to different ports. Disagreement most often means the host moved recently and one source's data hasn't caught up yet; results are listed newest-seen first, so the top card is usually the current location.
 
+**Searching by IP address.** Switches hand an address to different devices over time, so Port-Sight lists the device that holds the address now first: the MAC address most recently seen with it. A device that held the address earlier is still listed, after the current holder, with the badge **Earlier holder of this address** and the text "had it until" followed by when it last had it (for example "had it until 3d ago"). The Sources agree banner is judged on the current holder only. Sightings of an address that nobody has re-seen for 90 days are removed by the nightly cleanup, so the earlier holders shown go back at most that far.
+
 ### 11.3 Signing in to a Catalyst Center
 
 If your admin set a Catalyst Center up for **each user signs in** rather than a shared account, Find Host shows a small sign-in box — **Username**, **Password**, **Submit** — for that system instead of its results, the first time you search. Signing in exchanges your credentials for a session token that is held only in server memory for that session; your password itself is never stored. Once you submit, the search re-runs automatically and that system's results appear alongside the rest.
@@ -2142,7 +2159,7 @@ An event belongs to the **physical link** — the two interfaces — not to a pa
 
 The report lists every recorded event, newest first, 100 per page:
 
-- **Filters:** map, event type (chips for Band crossed / Above normal), a date range (last 24 hours / 7 days / 30 days, or a custom range), and a text filter on the link or map name.
+- **Filters:** map, event type (chips for Band crossed / Above normal), a date range (last 24 hours / 7 days / 30 days, or a custom range), and a text filter on the link or map name. If the list cannot be loaded, the table is replaced by a red line, "Failed to load link events.", with a **Retry** button.
 - **Columns:** Time (shown relative, e.g. "12 min ago" — hover for the exact time in your display timezone), Map, Link (both link to the map), Kind, Direction, Value (the reading that triggered the event, e.g. `84% · 8.4 Gb/s`), Reference (what it was compared against, e.g. `red band (85%)` or `normal 300 Mb/s`), Duration (how long a band-crossed event stayed above the band before it fell back — "ongoing" while it's still active, since above-normal events are instant readings with no duration), and Snapshot.
 - **Snapshot column:** click **View** to open the stored top-talkers snapshot in a read-only version of the same panel chapter 14 describes. When there's nothing stored, the column explains why (see "What a snapshot is" above) instead of a button.
 - **Time** shows the exact date and time first, with "18 h ago" underneath, so an event can be matched against a chart.
@@ -2151,13 +2168,13 @@ The report lists every recorded event, newest first, 100 per page:
 **Checking an event against the chart.** The event's figure *is* one 5-minute reading of that counter, so the same spike must appear on that interface's chart at that time. If it does not, the reading was bad rather than the traffic real — and from v2.14.15 Port-Sight catches most of those itself: both ends of a wire count the same bytes, so A's outbound and B's inbound must agree; a reading more than twice what the other end saw (a port-channel whose member re-joined and brought its lifetime counter along, an interface number that moved, or a link whose two ends are not actually the same wire) is distrusted and records no event. The snapshot, by contrast, is NetFlow: the conversations the exporter saw for the subnets drawn behind the link over the 15 minutes before the event. It need not add up to the counter — it covers only those subnets and only what the exporter sees, and a 15-minute total is not a 5-minute rate.
 
 <!-- SCREENSHOT: 85-link-event-snapshot -- a link event's stored top-talkers snapshot, opened read-only -->
-- **Export CSV** exports every event matching the current filters (not just the current page).
+- **Export CSV** exports every event matching the current filters (not just the current page). The CSV follows the **Show acknowledged** tick: acknowledged events are in it only while the box is ticked.
 
 ### Acknowledging events **`Admin only`**
 
-An event you have looked at and are done with can be **acknowledged**: it leaves this report's default view and the map's "Events (24 h)" count, but stays on record — the row keeps who acknowledged it and when, and the CSV still includes it. Tick **Show acknowledged** to see them again (dimmed), and *undo* on a row to bring one back. Acknowledge one event with the button on its row, or tick several (the header box ticks everything shown) and use the bar that appears above the table.
+An event you have looked at and are done with can be **acknowledged**: it leaves this report's default view and the map's "Events (24 h)" count, but stays on record — the row keeps who acknowledged it and when, and the CSV includes it while **Show acknowledged** is ticked. Tick **Show acknowledged** to see them again (dimmed), and *undo* on a row to bring one back. Acknowledge one event with the button on its row, or tick several (the header box ticks everything shown) and use the bar that appears above the table.
 
-The same bar offers **Delete** for events you know are junk — a link that was bound to the wrong interfaces, say. Deleting is permanent and asks you to confirm; when in doubt, acknowledge instead.
+The same bar offers **Delete** for events you know are junk — a link that was bound to the wrong interfaces, say. Deleting is permanent and asks you to confirm; when in doubt, acknowledge instead. After you acknowledge or delete the last rows of the final page, the report moves to the new last page instead of showing an empty one.
 
 Opening a Top Talkers panel from a map also gets a small **Recent events** link, taking you straight to this report already filtered to that one link.
 

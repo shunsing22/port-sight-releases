@@ -147,7 +147,11 @@ Map images are stored in the database from 2.20.2 on, so they are in every backu
 - **Push every backup over SFTP** pushes each backup right after it succeeds. Each row also has **Push now**, and shows whether the last push worked, failed (with the reason), or never happened.
 - **Test Connection** checks the settings. The first successful connection pins the remote server's SSH host key. If that key later changes (a rebuilt backup server), every push is refused until you click **Reset Host Key** to confirm the change was expected.
 
+The **Test Connection** button tests the settings as they are saved, not what is typed in the form. While the form differs from what is saved, the button is disabled and the line "The test uses the saved settings, so save first." appears beside it: save, then test.
+
 Scheduled runs, pushes, connection tests and host key resets are all recorded in the audit log.
+
+A backup row's **Delete** asks first. The **Delete Backup** box names the file, its size and its date and says it cannot be undone; nothing is deleted until you confirm with **Delete**.
 
 ### 1.7 Restoring a backup
 
@@ -224,6 +228,8 @@ There are two roles, **admin** and **user**. There is no read-only or viewer rol
 
 Non-admins do not see the Admin section of the sidebar at all, and the command palette (Ctrl+K) lists admin pages only for admins.
 
+A user who reaches an administrator-only page anyway (by typing its address or following an old link) sees a short panel headed "This page is for administrators", with a link back to the dashboard, instead of a page full of failed requests. The server refuses the requests either way.
+
 ### 2.2 The first administrator
 
 A new installation has no accounts. The first person to open it is sent to a one-time **setup** page that asks for an email address, a username and a password; that account becomes the first administrator. As soon as any account exists, setup is closed for good, and further accounts are created by an admin or arrive through LDAP or SAML.
@@ -273,7 +279,7 @@ Groups decide who gets in and who is an admin:
 - Admin rights for directory users are re-applied from the admin group at every sign-in. User Management shows "Managed by AD" instead of an admin checkbox for them, because a change made there would be overwritten at their next sign-in.
 - **Email addresses.** A directory user's email comes from the **Email attribute**. If another account already has that address (often the same person's local account), the directory user still signs in and the address is simply not stored a second time. A directory user with no email at all can sign in, and can be edited and deactivated on User Management.
 
-**Test** (on an existing configuration) runs four checks and reports each: the service account bind, a user search, whether the access and admin group DNs exist, and, if you type a sample username, that user's DN and the role they would get (admin, user, or no access). Run it after every change.
+**Test** (on an existing configuration) runs four checks and reports each: the service account bind, a user search, whether the access and admin group DNs exist, and, if you type a sample username, that user's DN and the role they would get (admin, user, or no access). Run it after every change. The button is labelled **Test Connection** and tests the saved configuration, not the form. While the form differs from what is saved, the button is disabled and the line "The test uses the saved settings, so save first." appears under it: save, then test.
 
 ### 2.6 SAML single sign-on
 
@@ -357,12 +363,14 @@ A row's **Edit** changes the IP address, SNMP port, SNMP settings and location. 
 
 **Polling off** (from Edit selected) keeps a switch, its history and its settings but leaves it out of every scheduled and fleet-wide poll and the availability heartbeat; the list marks it **[inactive]**. Turn polling back on the same way.
 
+**Turning polling on counts against the licence.** Putting a deactivated, non-archived switch back into polling, from a row's **Edit** or from **Edit selected**, uses a place in the device limit exactly as adding a switch does (chapter 13). A bulk edit that would take the number of active switches over the limit is refused as a whole and nothing is changed; the message reads "Device limit reached: the license allows N active switches, M are active and this change would activate K more." A single switch at the limit is refused with "Device limit reached (N). Upgrade your license to add more switches." Without a valid licence or trial, adding and activating are both refused with "License expired or missing. Adding or activating switches is disabled." Turning polling off is never refused.
+
 ### 3.5 Archiving and deleting
 
 When a switch leaves the network for good you have two choices:
 
 - **Archive** (a row's **Archive**, then type the switch's name and confirm **Archive permanently**) keeps its history and takes it out of everything current: polling, counts, reports and the licence's switch count. Its name and IP address are freed, so a replacement can reuse them. Archiving is one-way: there is no un-archive. Archived switches are listed, read-only, on **Admin > Network > Archived Switches**, each linking to its historical page.
-- **Delete** removes the switch with its interfaces, poll history and tag assignments, permanently. A single row asks for confirmation; **Delete Selected** asks you to type `DELETE`. Archive instead whenever the history might be wanted later.
+- **Delete** removes the switch with its interfaces, poll history and tag assignments, permanently. The tag assignments of its ports go with it. A single row asks for confirmation; **Delete Selected** asks you to type `DELETE`. Archive instead whenever the history might be wanted later.
 
 ### 3.6 The hardware-change banner
 
@@ -372,7 +380,7 @@ The banner names the kind of change (whole chassis swap, stack member removed, s
 
 - **Keep the data, retire what is gone** (stack member removed, or composition changed): accepts the new serials, keeps every row, its history and the asset tag, polls the switch, and marks the interfaces that poll no longer sees as retired (section 3.7). Use it when a stack member or line card was removed on purpose.
 - **Acknowledge as RMA, keep data** (a member replaced, or the whole chassis swapped for the same model): accepts the new serials and keeps all history; the old asset tag is kept as the previous asset tag. Port-Sight does not check that the replacement is the same model, so use it only for like-for-like replacements.
-- **Archive old, create new entry**: archives the current record with its history and creates a fresh switch with the same IP, name and SNMP settings (but no asset tag), polled at once. Use it when a different device took over the address.
+- **Archive old, create new entry**: archives the current record with its history and creates a fresh switch with the same IP, name and SNMP settings (but no asset tag), polled at once. A device role you set by hand is kept on the new record, and so are the switch tags a person assigned (the site tag, maintenance, non-production and any custom tags). Tags that a tag rule or an automatic process put on the old record are not copied; they come back at the next rule pass or poll. The archived record keeps all of its own tags for history. Use it when a different device took over the address.
 - **Purge data, keep this switch entry**: deletes the switch's interfaces, poll history and component history, keeps the entry and its settings, and re-polls from scratch. The old asset tag is kept as the previous asset tag.
 
 Each answer asks for a second click to confirm, and every answer is recorded in the audit log.
@@ -424,6 +432,8 @@ Every figure in Port-Sight comes from SNMP polls. The user guide's chapter 8 Pol
 
 Every interface not on a map or tracked is updated by the interface poll only.
 
+The interface poll also reads the SNMP engine's running time (`snmpEngineTime`, one small extra read per poll, optional). `sysUpTime` is a 32-bit counter that starts again every 497 days; the engine time, counted in seconds, tells the poller how many times that has happened, so "Last reload", days since reload and the uptime in Poll History are the true values on switches that have been up longer. A switch that does not answer the object keeps the earlier behaviour. After the first poll on 2.20.4, the Last reload of long-running switches moves back to the real date, and the Switch Reloads list no longer shows a counter restart as a reload.
+
 What a poll will and will not save:
 
 - **Last change dates after a long uptime.** A switch that has been up for more than 248 days now gets correct "last changed" dates for its ports. Before 2.20.2 the values were read as zero after day 248 of uptime, and after the uptime counter wrapped (at about 497 days) new dates came out 497 days too early. After the first polls on 2.20.2 some "unused since" dates therefore move forward to the true date. A port counts as changed only when the switch reports a different value than at the previous poll.
@@ -436,7 +446,7 @@ What a poll will and will not save:
 On **Admin > Network > Polling**, tab **Schedule**:
 
 - **Interface polling.** **Polling Enabled**, then **Frequency** hourly, daily or weekly, an interval (every N hours or days), a day for weekly, and a start time. Hourly runs at fixed hours counted from the start hour: a start of 02:00 every 4 hours runs at 02:00, 06:00, 10:00, 14:00, 18:00 and 22:00. A fresh installation polls daily at 02:00. Most sites move to every one to four hours once the fleet is in. Under the form, a line such as **Runs every day at 02:00, 06:00, 10:00, 14:00, 18:00, 22:00.** lists the run times of the saved schedule, in the display timezone. **Every N hours** covers the whole day from the start hour and wraps past midnight: a start of 20:00 every 4 hours runs at 00:00, 04:00, 08:00, 12:00, 16:00 and 20:00. When 24 is not a multiple of N, the gap that ends at the start hour is shorter than the others (every 5 hours from 02:00 runs at 02:00, 07:00, 12:00, 17:00 and 22:00, then waits 4 hours), and the page says so. **Before 2.20.2 the run times earlier in the day than the start hour were skipped, so an installation with such a schedule polls more often after the update than it did before.** If that is too often, raise N or change the start hour and save. **Every N days** is a true N-day cadence, counted without a break from a fixed date (every 7 days is always a Monday). It used to follow the day of the month, so "every 2 days" ran on the 31st and again on the 1st. The largest values are 23 hours and 30 days. A schedule saved by an earlier version as every 24 hours or more keeps running once a day at its own start time, as it did before; the page says so and asks you to save it as Daily. If a stored schedule cannot be used at all (for example every 31 days), the page shows "The stored poll schedule cannot be used: ..." and polls run every day at 02:00 until you save a valid schedule.
-- **The interface schedule runs in the display timezone** (Settings, **General** tab), like the host tracking poll and backups; the form's label names that zone. Changing the display timezone moves the schedule with it. Installations that upgraded from a version before 2.20.1 ran this schedule on UTC; after the upgrade the same start time means that time in the display timezone.
+- **The interface schedule runs in the display timezone** (Settings, **General** tab), like the host tracking poll and backups; the form's label names that zone. Changing the display timezone moves the schedule with it. Installations that upgraded from a version before 2.20.1 ran this schedule on UTC; after the upgrade the same start time means that time in the display timezone. The **Custom** range on the Poll History tab reads its two dates in the display timezone too: whole calendar days from the start of the first to the end of the last, not in the browser's zone.
 - **Hardware inventory.** Manual only, weekly, monthly (default, every 30 days) or quarterly. The next run is due that many days after the fleet's hardware was last polled, and the page shows it as **Next scheduled hardware poll:** with the date and time. It no longer depends on when the backend started: before 2.20.2 every restart or update began the count again, so an installation that updated more often than the interval never ran its scheduled hardware poll. The due time is kept across restarts and updates. A poll that is overdue, or has never run, starts a few minutes after the backend starts; if another poll is running at that moment, it tries again 15 minutes later. **Poll All Hardware Now** runs one at once.
 
 **Poll All Now** runs an interface poll of every active switch immediately. A switch's own **Poll** button, or **Poll Selected** on Switch Management, polls just those.
@@ -469,14 +479,14 @@ snmp-server group <v3-group> v3 priv context vlan- match prefix
 
 `v3 auth` on the same line works too. No access list is needed on the context line. If a switch stays unauthorized with the line in place, check the context entry's read view in `show snmp group`; some IOS-XE releases give a context entry no view unless one is named (`... context vlan- match prefix read <view>`). Each switch's page shows the same status as a chip (**MAC table: polled** or **MAC table: not permitted**). A switch that reads "ok" with no MAC entries is not failing: its hosts are on trunk ports, which are skipped, or have aged out of the switch's table.
 
-Find Host keeps only each host's current location; there is no move history. Catalyst Center as a second source is covered in section 4.6.
+Find Host keeps only each host's current location; there is no move history. It does remember which MAC addresses held an IP address, so a search by IP can show the current holder first and earlier holders after it (user guide, chapter 11). Those address sightings are removed by the nightly cleanup (03:00 UTC, with the poll history cleanup) once nothing has seen them for 90 days. Catalyst Center as a second source is covered in section 4.6.
 
 ### 4.5 Neighbour discovery and the SSH terminal
 
 On the Settings **Polling** tab:
 
 - **Collect CDP/LLDP neighbors during polls** (on by default) is the master setting for neighbour, port-channel and subnet discovery. Maps, Find Host's switch links and subnet derivation (section 7.4) all depend on it.
-- **Auto-tag inter-switch links as uplinks** (on by default, unavailable while collection is off) tags a port `uplink`, and so leaves it out of unused-port and reclaim counts, whenever CDP or LLDP shows it connects to another switch or router. Turn it off to tag uplinks by hand or by rule only; the automatic tags clear at the next poll.
+- **Auto-tag inter-switch links as uplinks** (on by default, unavailable while collection is off) tags a port `uplink`, and so leaves it out of unused-port and reclaim counts, whenever CDP or LLDP shows it connects to another switch or router. Turn it off to tag uplinks by hand or by rule only; the automatic tags clear at the next poll. A wireless access point is not an uplink. An access point is recognised by the LLDP "WLAN access point" capability, or by the model or platform text it reports: Cisco Aironet access points and bridges (AIR-AP, AIR-CAP, AIR-LAP and similar), Catalyst 9100 and Cisco Wireless 9100 series (C9120, C9130, CW9162), Cisco industrial wireless (IW9167, IW3702), Meraki MR (MR46), Aruba access points (AP-515, IAP-) and any text that says "AP Software" or "access point". Wireless LAN controllers (the AIR-CT series, for example), switches and routers are still infrastructure. When CDP and LLDP both report the same device on a port, one answer applies to both. Before 2.20.4 every neighbour that advertised bridge or router capability, an access point included, made its port an uplink, so ports with access points left the unused-port and capacity figures. The 2.20.4 upgrade removes the automatic uplink tags from those ports (a tag a person or a rule assigned stays). Port totals on switches with access points therefore go up after the upgrade; this is the correction, not a change in the network.
 - **SSH terminal** (on by default) lets admins open a terminal to a switch from its page (user guide, chapter 13 SSH Terminal). Turn it off where the Port-Sight server has no SSH path to the switches: the button disappears for everyone and the server refuses terminal connections.
 
 How the SSH terminal is built, for your security review:
@@ -500,7 +510,7 @@ Find Host works without Cisco Catalyst Center. Adding one enriches its results w
 
 ### 4.7 Polling and the licence
 
-Polling needs a valid licence or an active trial (chapter 13). Without one, scheduled interface and hardware polls are skipped, the poll buttons are disabled, and a manual poll request is refused. Everything already collected stays readable.
+Polling needs a valid licence or an active trial (chapter 13). Without one, scheduled interface and hardware polls are skipped, the poll buttons are disabled, and a manual poll request is refused. Everything already collected stays readable. Adding a switch, or putting a deactivated one back into polling, is refused in the same situation (section 3.4).
 
 ---
 
@@ -524,7 +534,7 @@ Five tags are created with the application and cannot be renamed or deleted (the
 
 | Tag | Scope | What it does |
 |---|---|---|
-| `uplink` | Interface | Left out of unused-port counts and the Reclaim Report. Set by hand, by rule, or automatically from CDP/LLDP (section 4.5). |
+| `uplink` | Interface | Left out of unused-port counts and the Reclaim Report. Set by hand, by rule, or automatically from CDP/LLDP (section 4.5); a port with a wireless access point is not tagged automatically. |
 | `exclude` | Interface | The port is not counted anywhere and is hidden from reports by default. Use it for management ports, stack links and phantom ports on empty module slots. The interface poll also sets it on phantom ports it recognises. |
 | `admin-down` | Interface | Set automatically while a port is administratively shut down, removed when it comes back. Reports hide these ports unless their Admin-down toggle is on. |
 | `maintenance` | Switch | The device is in maintenance right now: its downtime does not count against availability (chapter 8). Set by hand, by a maintenance window, or automatically for a switch that has never polled successfully. |
@@ -557,6 +567,12 @@ Removing a tag that a rule, neighbour discovery or the automatic maintenance put
 
 On Switch Management, each row's **+** in the Tags column opens a tag picker for that switch, and **Edit selected** (section 3.4) adds or removes tags on every selected switch. The **Members** button on the Tags page shows every switch or interface carrying a tag and whether each assignment is manual or automatic.
 
+### 5.6 Tag counts and deleted switches
+
+The number beside an interface tag on the Tags page equals the list the tag opens: it counts present interfaces on active, non-archived switches only. A retired interface (section 3.7), an archived switch's ports and the ports of a switch with polling turned off are not counted.
+
+Deleting a switch (section 3.5) also removes the tag assignments and kept-off markers of its ports, and so does any other removal of interfaces. Versions before 2.20.4 left those rows behind, which inflated the counts and showed as "Interface #123" in the Tags page's member list. The upgrade to 2.20.4 removes the rows that earlier deletions left; nothing needs to be done by hand.
+
 ---
 
 ## 6. Reports and saved reports
@@ -568,7 +584,7 @@ Every report in the Reports and Inventory sections of the sidebar is open to eve
 On **Admin > System > Settings**, tab **Reports**:
 
 - **Capacity Planning: Growth overhead** (default 20%, 1 to 100). The headroom the Capacity Planner adds to current use before it recommends a switch size.
-- **Budgetary Pricing: Cost per 48-port switch** (default 3,000). The figure the Capacity Planner uses to estimate the savings of consolidating switches. Set it to what your organisation actually pays so the PDF holds up in a budget discussion.
+- **Budgetary Pricing: Cost per 48-port switch** (default 3,000). The figure the Capacity Planner uses to estimate the savings of consolidating switches. Set it to what your organisation actually pays so the PDF holds up in a budget discussion. Every signed-in user sees these two figures in the Capacity Planner and the Port Usage Trend page, not only administrators; only administrators change them.
 - **Saved Reports Schedule.** **Enable scheduled refresh** (off by default) re-runs every saved report hourly (at a minute you choose), daily or weekly (on a day you choose) so the row counts on the dashboard are current. The time is in the display timezone, like the interface poll; saved reports are also refreshed after every scheduled poll.
 
 On the **General** tab, **Port Usage History** (default 18 months) is how far back the Usage Trend and poll history reach (section 4.3).
@@ -577,9 +593,11 @@ On the **General** tab, **Port Usage History** (default 18 months) is how far ba
 
 ### 6.2 Saved reports and the dashboard
 
-Anyone can save a Report Builder report. Only its creator or an admin can edit or delete it, mark it as a favourite, or mark it **critical**. The dashboard's **Watched Reports** card shows favourite and critical reports, critical first, and leaves out reports whose last run returned no rows.
+Anyone can save a Report Builder report. Only its creator or an admin can edit or delete it, mark it as a favourite, or mark it **critical**. The same holds for its stored count, the figure the dashboard card shows: running a report that someone else saved changes the count only if you are an administrator (the server answers 403, "Only the creator or an admin can change this report", to anyone else). The refresh of saved reports still updates every report's count. The dashboard's **Watched Reports** card shows favourite and critical reports, critical first, and leaves out reports whose last run returned no rows.
 
 Saved and custom reports hide ports tagged `exclude` by default, so the dashboard's counts and an opened report always agree. A numeric condition given a non-numeric value (port speed = "abc") returns no rows rather than an error.
+
+A saved report stores the true number of matches. When a run has more matches than the Report Builder shows (it keeps the first 2,000 rows), the count is still the full number, and a run that fails leaves the stored count unchanged. Two Report Builder conditions, Device Role and Counted on the Dashboard (not in maintenance or non-production), let a saved report follow the dashboard's own scope. The built-in **Failed to Poll** report now counts only the devices the dashboard counts, so a switch in maintenance no longer shows as a failure. Reports saved earlier from that built-in report are updated by the 2.20.4 upgrade (migration 0910): only a report whose single condition is Last Poll Succeeded = No gets the extra condition, and a report that a person changed is left alone.
 
 ### 6.3 Admin-only actions inside reports
 
@@ -596,7 +614,7 @@ Saved and custom reports hide ports tagged `exclude` by default, so the dashboar
 
 - The MAC address is the switch's **base (chassis) MAC** from the hardware poll, not a per-port MAC. A switch without one has not had a hardware poll yet; **Poll Hardware** fixes that.
 - A stack reports one MAC, the active member's. A stack master change is picked up by the next hardware poll and shows in the change banner.
-- **Export CSV** writes `e911-locations.csv` (MAC address, description, location; switches with a MAC only) and records what was exported as the baseline. From then on, administrators see a banner, "E911 location data changed since last export", whenever a MAC, description or location changes, with counts of changed, added and removed switches; it clears at the next export. Nothing is flagged before the first export.
+- **Export CSV** writes `e911-locations.csv` (MAC address, description, location; switches with a MAC only) and records what was exported as the baseline. From then on, administrators see a banner, "E911 location data changed since last export", whenever a MAC, description or location changes, with counts of changed, added and removed switches; it clears at the next export. Nothing is flagged before the first export. The tab reloads every time it is opened, and **Export CSV** writes the current rows: it reloads them just before writing the file. If a location changed while you were exporting, nothing is recorded as the baseline and the tab says "Locations changed while exporting. Export again." Export again to include the change.
 - Nothing is emailed or pushed. Importing the file into your location service is always a deliberate step.
 
 Keep each switch's SNMP location (`snmp-server location`) accurate: it is what the export carries.
@@ -956,18 +974,18 @@ A new installation starts a **30-day trial** for up to **10 switches**, with eve
 - **Activation code** (the usual way): after purchase you receive a code by email. Paste it on the **Activation Code** tab and click **Activate**. Port-Sight sends the code and the installation ID to the licence server, receives the signed licence and applies it at once.
 - **Licence key, manual** (for a server without internet access): paste the licence key you were given on the **License Key (manual)** tab. Ask support for the key, quoting your installation ID.
 
-A licence is signed and checked on every status request; it cannot be edited, and it works only on the installation it was issued for. After a disaster recovery onto a new server, the License page offers to reconcile the installation ID.
+A licence is signed and checked on every status request; it cannot be edited, and it works only on the installation it was issued for. After a disaster recovery onto a new server, the License page offers to reconcile the installation ID. The licence history on the same page keeps earlier licences. **Delete** is offered on inactive records only, and asks first: the **Delete License Record** box names the record and says it cannot be undone.
 
 ### 13.3 The switch limit
 
-The licence sets how many active, non-archived switches you may monitor. At the limit, adding switches is refused ("Device limit reached"). If a licence with a lower limit is applied, the newest switches beyond it are taken out of polling and marked as deactivated by the licence; when the limit rises again, exactly those switches are turned back on. Archiving a switch (section 3.5) frees its place.
+The licence sets how many active, non-archived switches you may monitor. At the limit, adding switches is refused ("Device limit reached"). Putting a deactivated switch back into polling counts the same way, from **Edit** or **Edit selected**, and a bulk edit that would exceed the limit is refused as a whole (section 3.4). If a licence with a lower limit is applied, the newest switches beyond it are taken out of polling and marked as deactivated by the licence; when the limit rises again, exactly those switches are turned back on. Archiving a switch (section 3.5) frees its place.
 
 ### 13.4 Expiry
 
 From 30 days before expiry a yellow banner says the licence (or trial) expires in N days and that polling will stop. At expiry, with no grace period:
 
 - scheduled interface and hardware polls stop, and the poll buttons are disabled;
-- adding switches and restoring backups are disabled;
+- adding a switch, putting a deactivated one back into polling, and restoring backups are refused;
 - everything already collected stays readable, and settings can still be changed.
 
 Apply a new licence and polling resumes at the next scheduled poll, or at once with **Poll All Now**.
