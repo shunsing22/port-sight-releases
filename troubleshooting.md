@@ -293,6 +293,7 @@ If using an **external database** (Neon, on-prem PostgreSQL):
 7. **"Warnings: Incomplete SNMP walk, values kept from the previous poll: ..." beside a successful poll:** some columns were cut short and their previous values were kept. The causes are the same as above.
 8. **"Poll timed out after 120s":** the switch itself needed more than 120 seconds. Since 2.20.2 a switch waiting for a free slot (a low **Max concurrent polls**) no longer counts that wait against the limit.
 9. **"Last reload" shows a recent date on a switch that has not reloaded:** `sysUpTime` is a 32-bit counter that starts again every 497 days, so before 2.20.4 a switch up for years showed the date the counter last restarted. From 2.20.4 the poll also reads the SNMP engine's running time and corrects it; the date moves back to the real boot date after the first poll on that version. If a switch still shows a recent date, it may not answer `snmpEngineTime` (snmpEngineTime.0, 1.3.6.1.6.3.10.2.1.3.0), or its SNMP agent restarted recently; the correction then does not apply.
+10. **"Last reload" reads "before <date> (more than <N>d ago)", or a dash appears for "Avg In/Out (since boot)":** this is intended from 2.20.5. `sysUpTime` starts again every 497 days, and this switch answers no object that states its real uptime (`snmpEngineTime` is smaller than the uptime because the SNMP engine restarted after the boot, for example after a supervisor switchover). Another clock, the up time of a module, proves the switch has been running since at least that date, so Port-Sight shows that date as a lower bound instead of a false recent one, and the lifetime averages, which need the true reload time, show a dash. Port-Sight cannot know the exact reload date for such a switch: it is only in the switch's own `show version`. The poll log has one line per switch with the readings: `docker compose logs backend | grep "Uptime clocks for"`.
 
 ### Backup / Restore fails
 
@@ -459,6 +460,20 @@ The two numbers are the best and worst cases the checks can support. A range tha
 3. **Was the backend down?** No checks run while Port-Sight itself is stopped or restarting; an outage that spans that gap has its bounds set by the last check before and the first after. A device whose uptime is *longer* than the gap is known to have stayed up through it.
 4. **A reboot narrows the range to the second** — the end is pinned by `sysUpTime`. If a device genuinely reloaded and the outage still shows a wide end, the reload happened *before* the first failed check (the agent was not yet answering); the start is then pinned instead.
 
+### Pages are slow to load
+
+Port-Sight serves the pages and runs every poller in one process, so a long background job can slow every page. From 2.20.5 the backend logs it. On the host, from the install folder:
+
+```bash
+docker compose logs backend | grep -E "Slow request|Event loop lag|Responsiveness last hour"
+```
+
+A line like `Slow request: GET /switches/{switch_id} status=200 took 3.41s loop_lag_max=1.20s jobs=map_link_poll` names the route that was slow (only the route template, never an address or a query string), how long it took, the worst delay of the server's event loop meanwhile and the background jobs that were running. `Event loop lag: 1.35s late; jobs running: map_link_poll` means the whole server was held for that long. The hourly `Responsiveness last hour:` line counts requests, slow requests and, for each job, its runs and its longest run in seconds. If the same job name keeps appearing next to the slow requests, that job is the cause: check its switches in Admin > Polling (a switch that times out holds a poll for up to 120 seconds) and send the support bundle, which carries the last 1,000 log lines. If every slow request shows `jobs=none`, look at the host instead: `docker stats --no-stream` and the disk. The administrator guide, section 12.7, lists every line format and job name.
+
+### The SSH terminal closes at once after an update (code 4401)
+
+From 2.20.5 the browser sends its sign-in token as the first message on the terminal connection, not in the address. A terminal tab that was open before the update still runs the old page and puts `?token=` in the address; the server refuses it at once with close code 4401 and "Tokens in the URL are not accepted." Reload the tab, or open the terminal again from the switch page. If it still closes with 4401, your Port-Sight sign-in has expired: sign in again. A reverse proxy of your own must pass WebSocket upgrades for `/api/switches/*/terminal`.
+
 ---
 
 ## Checking Logs
@@ -588,7 +603,7 @@ If you're still stuck:
 
 1. In the web UI: the assistant's **Send a bug report** emails a redacted support bundle to support with you copied, or Admin > System > Health >
    **Create support bundle** downloads it. The bundle holds versions, health figures, settings without secrets, recent polls, switch and collector
-   state, the diagnosis findings, the backend log, and the host's network and clock facts as of the last daily maintenance run.
+   state, the diagnosis findings, the backend log, and the host's network and clock facts as of the last daily maintenance run. Only an administrator can download the bundle; a bug report sent by someone who is not an administrator goes to support only. Host logs in the archive are redacted with the fleet's names, serials, locations and local user names, and IPv6 addresses (administrator guide, section 12.5).
 2. If the UI is down or unreachable: over SSH, from the install folder, `./maintenance.sh collect-logs --send`. It needs only Docker. It gathers
    the host's facts and container logs, adds the application's own bundle when the backend is running, and emails the one archive to support
    through the app's SMTP settings. If it cannot send, it prints the reason and the `scp` command to copy the archive to your computer so you can
@@ -618,3 +633,7 @@ Informational. A switch was deleted while it still carried the maintenance
 tag; from v2.14.32 the minute job removes the leftover tag row and says so
 once. Before v2.14.32 the same situation made the job fail every minute with
 a foreign-key error and nothing ever reconciled.
+
+## "migration 0710: merged duplicate switch tag(s) ..."
+
+Informational, from 2.20.5. An installation that held two switch tags differing only in letter case (for example `Maintenance` and `maintenance`) could not start before 2.20.5: the step that adopts the built-in `maintenance` and `non-production` tags failed on every start. Now the two are merged once, the tag with more assignments is kept, and the backend logs one line such as `migration 0710: merged duplicate switch tag(s) 'Maintenance' (id 12, 3 assignments moved) into 'maintenance' (id 4)`. Nothing needs doing.

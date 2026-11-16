@@ -37,7 +37,7 @@ The deployment guide is the reference for getting Port-Sight onto a server: the 
 Everything an installation needs lives in one folder: `/opt/port-sight` from the Linux and macOS installer (`/opt/port-sight-beta` for a beta installation), `C:\Port-Sight` from the Windows installer, or wherever you chose. It holds:
 
 - `docker-compose.yml`, which names the four containers: the web front end, the backend, the PostgreSQL database and the flow collector.
-- `.env`, the installation's settings and secrets. The installer generates it with random secrets. On Linux and macOS it is readable only by its owner (mode 600): the installer, `update.sh` and the daily maintenance job set that every time they run. The Windows installer and `update.ps1` do not change file permissions, so limit access to the folder yourself.
+- `.env`, the installation's settings and secrets. The installer generates it with random secrets. On Linux and macOS it is readable only by its owner (mode 600): the installer, `update.sh` and the daily maintenance job set that every time they run. From 2.20.5 the Windows installer and `update.ps1` also restrict `.env` to the current user; if Windows refuses, the script prints an `icacls` command to run by hand.
 - `certs/`, where `cert.pem` and `key.pem` go when you enable HTTPS.
 - `update.sh` and `maintenance.sh` (`update.ps1` on Windows).
 
@@ -77,12 +77,14 @@ Removing old images matters. Docker keeps every version you have ever pulled, ab
 
 Your data and settings survive an update. Database changes that a new version needs are applied automatically when the backend starts. An update restarts every container, so the web interface is unavailable for a minute, any SSH terminal session closes, and a backup or restore that is running at that moment is discarded rather than resumed.
 
+**Switch tags that differ only in letter case (2.20.5).** Before 2.20.5 an installation holding both `Maintenance` and `maintenance` (or both forms of `non-production`) as switch tags could not start: the step that adopts the built-in tag ran into the other one on every start. From 2.20.5 the two are merged first: the tag with more assignments is kept, every assignment, suppression, tag rule and VLAN site name of the other moves to it (a manual assignment stays manual), the other is deleted, and the backend log gets one line, for example `migration 0710: merged duplicate switch tag(s) 'Maintenance' (id 12, 3 assignments moved) into 'maintenance' (id 4)`. There is nothing for you to do.
+
 **The first update to 2.20.2 changes your `docker-compose.yml`.** The updater never downloads a new compose file, so on Linux and macOS `update.sh` adds two things to the one in your installation folder (it also sets `.env` to mode 600, section 1.1):
 
 - Settings for the web container: `HTTPS_PORT`, `TRUSTED_PROXY_CIDRS` and `HSTS_MAX_AGE`. They read their values from `.env`. With nothing set there, the visible changes are that the HTTP-to-HTTPS redirect now keeps your HTTPS port and that browsers are told to remember HTTPS (section 16.5 and the deployment guide's "Reverse Proxy and HTTPS").
 - A cap on container logs: 20 MB per file and 5 files per container. Without a cap Docker keeps every log line for ever, on the same disk as the database. A service that already sets its own `logging:` keeps it, and a file that already has an `x-logging:` block is left as it is.
 
-Before it changes anything the updater saves a dated copy next to the file (`docker-compose.yml.bak-YYYYMMDD`). It then checks the result with `docker compose config`; if the new file would not validate, it puts the old one back, prints a warning and carries on with the update. A compose file with Windows line endings is not changed, and the updater says so: convert it to Unix line endings and run `./update.sh` again, or add the lines by hand. If the web container's `environment:` is written on one line, the updater tells you to add the three settings yourself. `update.ps1` does not make these changes; an installation made with a 2.20.2 or later installer already has them.
+Before it changes anything the updater saves a dated copy next to the file (`docker-compose.yml.bak-YYYYMMDD`). It then checks the result with `docker compose config`; if the new file would not validate, it puts the old one back, prints a warning and carries on with the update. A compose file with Windows line endings is not changed, and the updater says so: convert it to Unix line endings and run `./update.sh` again, or add the lines by hand. If the web container's `environment:` is written on one line, the updater tells you to add the three settings yourself. From 2.20.5 `update.ps1` makes the same two changes (before that it did not); an installation made with a 2.20.2 or later installer already has them.
 
 The long form, if you prefer to run the steps yourself:
 
@@ -335,6 +337,7 @@ Also check that the switch reports a sensible `sysName`: Port-Sight names each s
 - **SNMPv3** is the recommended choice. Port-Sight uses the **authPriv** level only: a username, an authentication password and a privacy password are all required. Authentication is **SHA** (default) or **MD5**; privacy is **AES** (default, AES-128) or **DES**. SHA-2 and AES-256 variants are not offered. The SNMP port defaults to 161.
 - **SNMPv2c** takes a community string. It travels in clear text, so keep it to a protected management network. The assistant's diagnosis lists switches still on v2c.
 - All SNMP credentials are stored encrypted with the installation's encryption key (section 1.8). They are never returned by the API or shown again; the edit dialog does not fill them in. Its three secret boxes (community string, SNMPv3 authentication password and privacy password) start empty. A box that says **Stored - leave blank to keep** has a value stored, and leaving it empty keeps that value; **Not set** means none is stored; typing a value replaces what is stored.
+- Switches may share an SNMPv3 username without sharing passwords or protocols. The availability heartbeat and the map-link cycle use one SNMP engine for each distinct set of credentials (username, passwords and protocols together), so every such switch is reached. Before 2.20.5 only the first of them answered and the others failed with a wrong-digest error.
 
 ### 3.3 Adding switches
 
@@ -432,7 +435,7 @@ Every figure in Port-Sight comes from SNMP polls. The user guide's chapter 8 Pol
 
 Every interface not on a map or tracked is updated by the interface poll only.
 
-The interface poll also reads the SNMP engine's running time (`snmpEngineTime`, one small extra read per poll, optional). `sysUpTime` is a 32-bit counter that starts again every 497 days; the engine time, counted in seconds, tells the poller how many times that has happened, so "Last reload", days since reload and the uptime in Poll History are the true values on switches that have been up longer. A switch that does not answer the object keeps the earlier behaviour. After the first poll on 2.20.4, the Last reload of long-running switches moves back to the real date, and the Switch Reloads list no longer shows a counter restart as a reload.
+The interface poll also reads the SNMP engine's running time (`snmpEngineTime`, one small extra read per poll, optional). `sysUpTime` is a 32-bit counter that starts again every 497 days; the engine time, counted in seconds, tells the poller how many times that has happened, so "Last reload", days since reload and the uptime in Poll History are the true values on switches that have been up longer. A switch that does not answer the object keeps the earlier behaviour. After the first poll on 2.20.4, the Last reload of long-running switches moves back to the real date, and the Switch Reloads list no longer shows a counter restart as a reload. **A switch that cannot state its real uptime (2.20.5).** On some switches the engine time cannot be used either, for example when the SNMP engine restarted long after the boot after a supervisor switchover. The poll then also reads the up time of the switch's modules (`cefcModuleUpTime`, optional). When the longest clock beats the corrected uptime by more than a day, Port-Sight stores that moment as "running since at least" (`switches.running_since_floor`) and the pages read `Last reload: before 6/6/2026 (more than 778d ago)` or `before 6/6/2026 (>778d)` with a hint, instead of a false reload date. The "reloaded within the period" highlight and the planner's reload age use that date, the interface page's "Avg In/Out (since boot)" shows a dash, and the assistant says "up at least N days". The exact reload date of such a switch is only in its own `show version`. The poll writes one INFO line when a floor exists or the engine time was set aside, for example `Uptime clocks for core-sw1: sysUpTime 12.4 days (corrected 778.9 days), engine time 778.9 days, longest module up time 781.2 days, running-since floor 781.2 days`; when the engine time was ignored the reason follows it as "(not used: smaller than sysUpTime (the SNMP engine restarted after the boot))".
 
 What a poll will and will not save:
 
@@ -496,6 +499,7 @@ How the SSH terminal is built, for your security review:
 - **Audited, not recorded.** The audit log gets one entry when a terminal opens (user, switch, client address) and one when it closes (duration, bytes, reason). Nothing typed or shown is kept.
 - **Host keys are pinned on first use.** A changed key refuses the session and shows the new fingerprint; **Accept new key and reconnect** clears the pin and is audited. Verify before accepting if nobody changed the switch.
 - **Limits:** one terminal per person per switch, 20 per server, 30 minutes idle; a terminal closes when the person's sign-in expires and when Port-Sight restarts.
+- **Sign-in token.** The browser sends its Port-Sight sign-in token as the first message on the WebSocket, within 5 seconds, and never in the address, so it cannot reach a proxy's access log or a support archive. A connection that puts `?token=` in the address is refused, and at most 20 connections may be waiting to sign in at once. A terminal tab left open from before the update to 2.20.5 must be reloaded.
 - **Network:** the Port-Sight server must reach each switch on TCP 22 with password or keyboard-interactive authentication allowed. No inbound port changes; the browser connection rides the existing web port. A reverse proxy of your own in front of Port-Sight must pass WebSocket upgrades for `/api/switches/*/terminal`.
 
 ### 4.6 Catalyst Center
@@ -506,7 +510,7 @@ Find Host works without Cisco Catalyst Center. Adding one enriches its results w
 - **Authentication**: **Service account** (one shared username and password, stored encrypted, used for every search) or **Each user signs in** (people sign in from the Find Host page; the resulting token lives in server memory for that session only, and the password is never stored).
 - **Verify TLS certificate** (off by default; turn it on once the system presents a certificate your server trusts) and **Enabled**.
 
-**Test** checks a service-account entry and reports the latency or the error; entries where each user signs in cannot be tested here. The Port-Sight server needs outbound TCP 443 to each Catalyst Center, and a read-only role is enough: nothing is written back. Several can be added; Find Host queries every enabled one. An unauthorized error from **Test** means the account is wrong or lacks API access; a timeout means the server cannot reach it on 443.
+**Test** checks a service-account entry and reports the latency or the error; entries where each user signs in cannot be tested here. The Port-Sight server needs outbound TCP 443 to each Catalyst Center, and a read-only role is enough: nothing is written back. Several can be added; Find Host queries every enabled one. An unauthorized error from **Test** means the account is wrong or lacks API access; a timeout means the server cannot reach it on 443. If a center rejects the service account's token (it expired or was revoked), Port-Sight drops it, signs in again once and repeats the call; only when the center also rejects the fresh token does Find Host show "Catalyst Center '<name>' rejected the sign-in (HTTP <code>) even with a fresh token. Check the account and its role on that center." For an entry where each user signs in, the person is asked to sign in again. A client the center does not know is a normal answer, no result from that center, not an error.
 
 ### 4.7 Polling and the licence
 
@@ -865,12 +869,12 @@ Admins can ask questions the built-in tools do not cover ("which switches are st
 
 Only what the assistant sends to the model endpoint you configured, under your key: the question, the results of the tools it uses to answer, and, for admins, up to 100 rows of a data query. **Nothing is sent to Port-Sight.** Tool calls are logged by name only, never with their content. With a self-hosted OpenAI-compatible endpoint (Ollama, vLLM), nothing leaves your network at all.
 
-The assistant resolves names and addresses with the Port-Sight host's own resolver (2-second lookups, cached for ten minutes) inside its tools.
+The assistant resolves names and addresses with the Port-Sight host's own resolver (2-second lookups, cached for ten minutes) inside its tools. Lookups run on eight resolver slots of their own. When all eight are still held by earlier lookups to a slow DNS server, a new lookup answers "resolver busy" at once instead of waiting; that answer is not cached, so asking again later works.
 
 ### 10.4 Diagnosis and the bug report
 
 - "Why is switch X red?" runs the built-in diagnosis rules (credentials refused, timeouts, maintenance windows, a pending hardware change, heartbeat gaps, the collector's state, the licence, an available update, a stalled background job, SNMPv2 in use, and the host rules described in section 12.5) and answers with what it found and what to do next.
-- "Send a bug report" drafts an email to support with the last exchange and attaches the redacted support bundle (section 12.5). It is sent only when you click **Send**, through the mail settings, with you copied. Without mail configured you can download the bundle and open the draft in your own mail client.
+- "Send a bug report" drafts an email to support with the last exchange and attaches the redacted support bundle (section 12.5). It is sent only when you click **Send**, through the mail settings, with you copied if you are an administrator. Without mail configured you can download the bundle and open the draft in your own mail client. Only an administrator can download the bundle: **Download bundle** is hidden for everyone else, and the download is refused with "Only an administrator can download the support bundle." A report sent by someone who is not an administrator goes to the support address only, with no copy to the sender, because the archive holds logs and configuration. A description with line breaks is accepted; the subject uses its first non-empty line, up to 60 characters.
 
 ---
 
@@ -917,7 +921,7 @@ Until a mail server is set, those actions are disabled and say so. Saved reports
 
 ### 12.2 The database connection
 
-The **Database** tab shows the connection the backend uses (with the password masked) and lets you point it at another PostgreSQL server: **New Database URL**, then **Test & Save**. Port-Sight tests the connection first, asks you to confirm ("Pointing at the wrong database means all data appears gone until this is corrected"), and writes the new address into `.env`. It takes effect at the next restart. Most installations never touch this: the bundled database container is the supported default.
+The **Database** tab shows the connection the backend uses (with the password masked) and, on a source installation, lets you point it at another PostgreSQL server: **New Database URL**, then **Test & Save**. Port-Sight tests the connection first, asks you to confirm ("Pointing at the wrong database means all data appears gone until this is corrected"), and writes the new address into `.env`. It takes effect at the next restart. Most installations never touch this: the bundled database container is the supported default. **On a Docker installation (2.20.5)** the tab is read-only: under a **Docker install** heading it shows the host, port, database and user (never the password), there is no **Test & Save**, and a save request is refused with a message that the setting lives on the host. The card says: "This install runs in Docker, so the database is set on the server, not here. The built-in database takes its user, password and name from POSTGRES_USER, POSTGRES_PASSWORD and POSTGRES_DB in the .env file next to docker-compose.yml. To use a different database server, change the DATABASE_URL line of the backend service in docker-compose.yml. Then run docker compose up -d." **Test current connection** opens a connection to the database the backend is using now and answers "Connected.", "Connection test failed: <error class>" or "Connection test timed out after 10 seconds". A source installation, where a writable `.env` sits beside the application, is unchanged.
 
 ### 12.3 Update check
 
@@ -947,7 +951,7 @@ When you need help, send support a bundle: it carries what support needs to answ
 
 **Create support bundle** (on the Health tab and on **Admin > System > Help**) downloads a small zip to your browser. It contains a README saying what is inside and what was redacted, a manifest (versions, installation ID, a licence summary without the key), the Health figures plus memory, uptime and background-job status, non-secret settings and row counts, the last 10 poll runs (counts and timings only), switch, collector and scheduler state, the diagnosis findings, the host facts last handed over by the daily job (with their age), and the last 1,000 backend log lines.
 
-**Redaction.** Before the zip is built, switch names, serial numbers, locations, IP addresses, MAC addresses, host names and email addresses are replaced with consistent placeholders (`switch-1`, `ip-1`, `user-1@example.invalid`, and so on): the same placeholder stands for the same value throughout, and the original never appears. Anything that looks like a password, secret, token, community string or authorization value becomes `[redacted]`. The bundle contains no credentials, and you can open it and read every file before sending it. Each bundle is recorded in the audit log.
+**Redaction.** Before the zip is built, switch names, serial numbers, locations, IP addresses, MAC addresses, host names and email addresses are replaced with consistent placeholders (`switch-1`, `ip-1`, `user-1@example.invalid`, and so on): the same placeholder stands for the same value throughout, and the original never appears. Anything that looks like a password, secret, token, community string or authorization value becomes `[redacted]`. The bundle contains no credentials, and you can open it and read every file before sending it. Each bundle is recorded in the audit log. (2.20.5) One redactor covers every part of an archive, including the host logs that `collect-logs` and the web interface combine with the application's bundle; the host part no longer has a smaller set of rules. It knows the names of the fleet's switches (archived ones included), their serial numbers (switch rows, stack members, the hardware inventory and the asset registry), their locations and the local Port-Sight user names (which become `user-1`, `user-2`, and so on). IPv6 addresses, with or without a zone, are replaced like IPv4 ones. These secret shapes keep their key and lose their value, which becomes `[redacted]`: `password`, `passwd`, `secret`, `token`, `api_key` (also `api-key` and `apikey`), `community` and `passphrase` followed by `=` (plain or quoted); the same words as JSON keys (`"password": "..."`); an `Authorization` header value, with or without a `Bearer`, `Basic`, `Token` or `Digest` scheme; a bare `Bearer <token>`; and the password inside a web address (`scheme://user:password@host`).
 
 **Support archives** (the list under the Support card) keeps every bundle made here and every archive made by `collect-logs` while the backend was running: the 20 newest, up to 50 MB each. Each shows when it was made, its size and whether it was sent, with **Download**, **Send to support** (disabled until mail is configured; it takes an optional reply-to address, which is copied, and a note), **Delete**, and **Delete all**. These copies stay until you delete them or newer ones push them out; the 14-day cleanup applies only to the files `collect-logs` leaves in the installation folder.
 
@@ -958,6 +962,26 @@ When you need help, send support a bundle: it carries what support needs to answ
 ### 12.6 The Help page
 
 **Admin > System > Help** collects the commands an administrator needs on the server, for Linux and macOS or Windows: contacting support (with the support bundle button), finding the installation folder, checking status, starting, stopping and restarting, updating, viewing logs, checking the running version, the database, enabling HTTPS, disaster recovery, and uninstalling.
+
+### 12.7 Slow pages and the responsiveness log lines
+
+Port-Sight serves the web interface and runs every poller in one process, so a busy background job can make pages slow. From 2.20.5 the backend measures this and writes log lines; the figures are kept in memory only and nothing is stored in the database. The four line formats are:
+
+```
+WARNING Slow request: GET /switches/{switch_id} status=200 took 3.41s loop_lag_max=1.20s jobs=map_link_poll,availability_heartbeat
+WARNING Slow request log suppressed: 7 more in the last minute
+WARNING Event loop lag: 1.35s late; jobs running: map_link_poll
+INFO    Responsiveness last hour: requests=812 slow=3 loop_lag_max=1.35s lag_minutes_over_1s=2 jobs: map_link_poll runs=12 longest=41.2s
+```
+
+- **Slow request** is written for a request that took more than 2 seconds. It gives the method, the route template (`{switch_id}` stands for any switch), the HTTP status, `took` (the whole time), `loop_lag_max` (the worst delay of the server's event loop measured while the request ran) and `jobs` (the background jobs that were running at some point during it, or `none`). A path that matches no route is logged as `<unmatched>`.
+- **Slow request log suppressed** says how many further slow requests were left out of the log in the previous minute. At most 20 slow-request lines are written per minute.
+- **Event loop lag** means a timer that should fire every 0.1 second fired that many seconds late: nothing else could run meanwhile. It is written when the delay passes 1 second, at most once every 10 seconds, with the jobs running at that moment (or `none`).
+- **Responsiveness last hour** is written once an hour when there was traffic or a job: `requests` served, `slow` requests, the worst `loop_lag_max`, `lag_minutes_over_1s` (minutes of that hour in which the delay passed 1 second), then each job that ran with its `runs` and its `longest` run in seconds, separated by semicolons, or `jobs: none`.
+
+To list them on the server: `docker compose logs backend | grep -E "Slow request|Event loop lag|Responsiveness last hour"`.
+
+The job names that can appear are `campus_poll` (the interface poll), `hardware_poll`, `host_tracking_poll`, `map_link_poll`, `selected_switches_poll`, `availability_heartbeat`, `availability_startup`, `availability_email`, `maintenance_windows`, `saved_reports_refresh`, `snapshot_cleanup`, `flow_push_subnets`, `link_events_nightly`, `capacity_trends_rollup`, `capacity_trends_catch_up`, `scheduled_backup` and `license_phone_home`. When many slow requests name the same job, that job is what keeps the server busy. Only the route template is ever logged: never an address, a query string, a header, a request body or a credential. The support bundle carries the last 1,000 backend log lines, so it carries these lines too.
 
 ---
 
@@ -991,6 +1015,8 @@ From 30 days before expiry a yellow banner says the licence (or trial) expires i
 Apply a new licence and polling resumes at the next scheduled poll, or at once with **Poll All Now**.
 
 A licence that the issuer revoked (after its grace period) shows a red banner saying polling is disabled and data is read-only. A licence issued for online validation that could not be confirmed with the licence server for longer than its grace period shows a yellow banner telling you to check the server's connection or activate offline. Both banners link to the License page.
+
+**Replacing a licence.** A licence you apply in place of the current one starts as not yet validated and, when it is issued for online validation, is checked with the licence server within a few seconds instead of at the next twice-daily check. It does not inherit the old licence's state, so a replacement for a revoked licence is not shown as revoked. The same licence cannot be stored again: the page refuses it with "License <id> has already been uploaded", so a re-upload cannot be used to clear a revocation. The banners read "This license has been revoked. Contact your vendor." and "Unable to confirm this license with the licensing server for N days (grace M). Restore outbound access to the licensing server, or contact your vendor for an offline license."
 
 ### 13.5 What the licence contacts
 
@@ -1042,7 +1068,7 @@ There is no retention setting and no delete: entries are kept for the life of th
 **Admin > Organize > Asset Registry** ties your organisation's asset tags to hardware by serial number, so Port-Sight's inventory can be reconciled with your asset system.
 
 - One row per serial number, with an **asset tag** and **notes**. Port-Sight fills the list from what it polls: stack members first, then chassis and modules from the hardware inventory, then the switch's own serial.
-- **Edit** a tag in place, or work in bulk: **Export CSV** (switch name and IP, location, slot, component type, model, serial number, asset tag, notes), fill in the asset tags in a spreadsheet, and **Import CSV**. The import needs `serial_number` and reads `asset_tag` and `notes`; it updates tags and notes only and never creates or removes hardware.
+- **Edit** a tag in place, or work in bulk: **Export CSV** (switch name and IP, location, slot, component type, model, serial number, asset tag, notes), fill in the asset tags in a spreadsheet, and **Import CSV**. The import needs `serial_number` and reads `asset_tag` and `notes`; it updates tags and notes only and never creates or removes hardware. A malformed file is refused as a whole and nothing is imported. The page shows one message naming the lines, for example "Nothing was imported. line 7 has 5 columns, the header has 4; line 12 has a serial_number or asset_tag longer than 128 characters. Quote any field that contains a comma." (up to 10 lines are named, then "(and N more)"). The other refusals are "CSV must be UTF-8 encoded", "The CSV file is empty", "CSV must have a 'serial_number' column", "CSV header repeats a column name: ..." and "This does not look like a CSV file: ...". A blank line and a row with no serial number are skipped; when a serial number repeats, the last row wins.
 - Any user can see and export the registry; changing it is admin-only.
 
 A switch also has its own **Asset Tag** on Switch Management (set when adding it, or edited in place in the list). When a hardware change is acknowledged as an RMA or purged (section 3.6), the old tag is kept as the switch's previous asset tag; **Keep the data, retire what is gone** keeps it as it is.
@@ -1071,7 +1097,7 @@ Port-Sight only reads. It polls switches with SNMP read access and never writes 
 
 - Every stored secret is encrypted with the installation's key (section 1.8): SNMP communities and passwords, the LDAP bind password, the SAML service provider key, the mail password, the SFTP password or key, the Catalyst Center service account password and the assistant's API key.
 - User passwords are stored as bcrypt hashes, never in a recoverable form.
-- The `.env` file holds the encryption key, the token signing key and the database password. On Linux and macOS the installer, the updater and the daily maintenance job set it to mode 600 (readable by its owner only). Back it up apart from the server, and never put it in version control.
+- The `.env` file holds the encryption key, the token signing key and the database password. On Linux and macOS the installer, the updater and the daily maintenance job set it to mode 600 (readable by its owner only); on Windows, from 2.20.5, the installer and `update.ps1` restrict it to the current user. Back it up apart from the server, and never put it in version control.
 
 ### 16.3 What the API never returns
 
@@ -1102,7 +1128,7 @@ Passwords must be at least 12 characters; repeated failures from one address are
 
 ### 16.7 What support receives
 
-Support bundles and `collect-logs` archives (sections 1.9 and 12.5) are redacted before they are written: names, serials, locations, addresses and email addresses become placeholders, and secrets become `[redacted]`. `.env` values are never collected, only the setting names. You can open every file before sending, and nothing is sent unless you send it.
+Support bundles and `collect-logs` archives (sections 1.9 and 12.5) are redacted before they are written: names, serials, locations, addresses and email addresses become placeholders, and secrets become `[redacted]`. `.env` values are never collected, only the setting names. You can open every file before sending, and nothing is sent unless you send it. Host logs in the combined archive are redacted with the same fleet names, serials, locations and local user names, and IPv6 addresses are replaced like IPv4 ones.
 
 ---
 

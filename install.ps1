@@ -12,6 +12,26 @@
 & {
   $ErrorActionPreference = "Stop"
 
+  # v2.20.5: .env holds the database password and the signing/encryption
+  # keys: current user only (the Linux installer does chmod 600). The same
+  # function as update.ps1's; backend/tests/test_windows_scripts.py checks
+  # the two stay identical.
+  function Set-OwnerOnlyAcl {
+    param([string]$Path)
+    try {
+      $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+      $acl = Get-Acl -LiteralPath $full
+      $acl.SetAccessRuleProtection($true, $false)
+      foreach ($r in @($acl.Access)) { $null = $acl.RemoveAccessRule($r) }
+      $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+      $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($me, "FullControl", "Allow")
+      $acl.AddAccessRule($rule)
+      Set-Acl -LiteralPath $full -AclObject $acl
+    } catch {
+      Write-Host "  Note: could not restrict $Path to the current user ($($_.Exception.Message)); do it by hand: icacls $Path /inheritance:r /grant:r `"%USERNAME%:F`""
+    }
+  }
+
   $DefaultDir = "C:\Port-Sight"
   $ComposeUrl = "https://raw.githubusercontent.com/shunsing22/port-sight-releases/main/docker-compose.prod.yml"
 
@@ -222,9 +242,16 @@ POLL_SCHEDULE_MINUTE=0
 FLOW_PORT=2055
 "@
 
-    $envContent | Out-File -FilePath ".env" -Encoding ascii -NoNewline
+    # ASCII, no byte-order mark, LF line endings, one trailing newline (a
+    # BOM or CRLF in .env breaks Docker on a Linux engine, and a missing last
+    # newline glues the next appended line onto the last setting).
+    $envBytes = (New-Object System.Text.ASCIIEncoding).GetBytes((($envContent -replace "`r`n", "`n") + "`n"))
+    [System.IO.File]::WriteAllBytes((Join-Path (Get-Location).ProviderPath ".env"), $envBytes)
     Write-Host ".env created with auto-generated secrets."
   }
+
+  # .env: current user only, whether it was just written or kept.
+  Set-OwnerOnlyAcl ".env"
 
   # ── Flow collector note ─────────────────────────────────
   # Docker Desktop's networking stack differs from Linux Docker Engine (no
