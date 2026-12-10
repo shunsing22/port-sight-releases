@@ -1130,6 +1130,18 @@ Passwords must be at least 12 characters; repeated failures from one address are
 
 Support bundles and `collect-logs` archives (sections 1.9 and 12.5) are redacted before they are written: names, serials, locations, addresses and email addresses become placeholders, and secrets become `[redacted]`. `.env` values are never collected, only the setting names. You can open every file before sending, and nothing is sent unless you send it. Host logs in the combined archive are redacted with the same fleet names, serials, locations and local user names, and IPv6 addresses are replaced like IPv4 ones.
 
+
+### 16.8 Security updates
+
+Security fixes arrive with ordinary updates (section 1.3); there is no separate channel. From 2.20.6:
+
+- Every release image is built with the operating system security fixes that are available on the day it is built.
+- A release is not published while a library it pins has a known vulnerability. The only exception is a vulnerability that is recorded with the reason it cannot be reached in Port-Sight and a date by which it is reviewed again.
+- The published images and the pinned libraries are checked again every week. A fix that appears between releases leads to a new release, and the update check (section 12.3) shows it.
+- The database image (`postgres:16-alpine`) is published by the PostgreSQL project, not by us. `./update.sh` pulls its current build together with the Port-Sight images.
+
+To receive security fixes, update. An install that is never updated keeps the operating system packages of the day its images were built.
+
 ---
 
 ## Glossary of admin terms
