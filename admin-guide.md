@@ -1137,11 +1137,37 @@ Security fixes arrive with ordinary updates (section 1.3); there is no separate 
 
 - Every release image is built with the operating system security fixes that are available on the day it is built.
 - A release is not published while a library it pins has a known vulnerability. The only exception is a vulnerability that is recorded with the reason it cannot be reached in Port-Sight and a date by which it is reviewed again.
-- The published images and the pinned libraries are checked again every week. A fix that appears between releases leads to a new release, and the update check (section 12.3) shows it.
+- The published images and the pinned libraries are checked again every day (every week before 2.20.9). A fix that appears between releases leads to a new release, and the update check (section 12.3) shows it.
 - From 2.20.7 the flow collector's decoder is compiled during the release build with a current Go toolchain, so fixes to the Go standard library reach it with an ordinary update.
 - The database image (`postgres:16-alpine`) is published by the PostgreSQL project, not by us. `./update.sh` pulls its current build together with the Port-Sight images.
+- From 2.20.9 the release build runs only code that was reviewed: every GitHub Action it uses is named by commit hash, and every base image the Port-Sight images are built on is named by digest. A daily check reports a base image that has fallen more than 30 days behind.
 
 To receive security fixes, update. An install that is never updated keeps the operating system packages of the day its images were built.
+
+### 16.9 Reporting a vulnerability
+
+Send a security problem to **support@kabinlabs.com** with a subject that starts with `Security`: the version, what you found and how to reproduce it. Do not send passwords, keys or your `.env` file.
+
+A confirmed problem is fixed in a release within 7 days when it is critical (CVSS 9.0 or higher) and within 30 days when it is high (CVSS 7.0 to 8.9), counted from the day it is confirmed to affect Port-Sight. Fixes are published as a new release only, so the way to receive one is to update. The full policy is published with every release at `https://github.com/shunsing22/port-sight-releases/blob/main/SECURITY.md`.
+
+### 16.10 What the containers run as
+
+From 2.20.9 the application no longer runs as root inside its containers.
+
+| Container | What runs as |
+|---|---|
+| backend | The application runs as the unprivileged user `portsight` (uid 10001), with no Linux capabilities and unable to gain any. |
+| flow | The collector and its decoder run as `portsight` (uid 10001). |
+| frontend | nginx's master process is root, because it reads the certificate key and opens ports 80 and 443. The worker processes, which handle every request, run as the unprivileged user `nginx`. |
+| db | The PostgreSQL project's image: it starts as root and runs the database as the user `postgres`. |
+
+What you will notice after updating to 2.20.9:
+
+- The backend container starts as root for a moment, makes the backup volume belong to `portsight`, and then starts the application as that user. On the first start after the update the backend log has one line, `[entrypoint] Backup folder ownership moved to portsight`. Existing backups, the log file and the installation id are kept and stay usable. Nothing needs to be done by hand, whichever way you update.
+- Files in the backup volume now belong to uid 10001. If you mounted a host folder in place of the `backups` volume, the files in that folder change owner on the host too; read them as root.
+- `docker compose exec backend ...` still gives you a root shell, as before. To run a command as the application does, add `-u portsight`.
+- Going back to an older release works: it runs as root and can read everything.
+- If the log has `[entrypoint] WARNING: could not change the owner of ...`, the backup folder is on storage that refuses the change (a read-only mount, or a network share that maps root to another user). Backups and the log file then fail to write. Make the folder writable by uid 10001 on that storage.
 
 ---
 

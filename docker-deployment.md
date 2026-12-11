@@ -1620,3 +1620,4 @@ irm https://raw.githubusercontent.com/shunsing22/port-sight-releases/main/instal
 - For production, enable HTTPS (see above)
 - The database and backend are **not** exposed to the host network — only nginx on the HTTP/HTTPS port is accessible
 - The `certs/` folder is excluded from git (in `.gitignore`) — never commit private keys
+- From 2.20.9 the backend and the flow collector run as an unprivileged user (uid 10001), not as root. An update takes care of the existing backup volume by itself; the admin guide, section 16.10, says what each container runs as and what changes on an update
