@@ -282,11 +282,11 @@ If using an **external database** (Neon, on-prem PostgreSQL):
    ```bash
    docker compose logs backend --tail 200 | grep -i "poll\|snmp"
    ```
-2. **Timeouts / no response:** Verify the switch IP is reachable from the Docker container:
+2. **"SNMP timed out: no answer to sysUpTime ..." (timeouts / no response):** the switch sent nothing back. Either it is not reachable on UDP 161 from the server, or it ignores the request: a switch does not answer a wrong SNMPv2c community, nor an SNMPv2c request when it accepts only SNMPv3, nor a request its access list does not permit. Before 2.21 this and the next case both read "Could not retrieve sysUpTime -- check SNMP credentials/reachability". Verify the switch IP is reachable from the Docker container:
    ```bash
    docker compose exec backend python -c "import socket; socket.setdefaulttimeout(5); s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('SWITCH_IP', 161)); print('reachable')"
    ```
-3. **Authentication errors:** Double-check SNMPv3 credentials or v2c community string on the switch management page. Credentials are encrypted — you can't view them, only re-enter.
+3. **"SNMP authentication failed: ..." (authentication errors):** the switch answered and refused the request. The text after the colon is the SNMP library's own reason, for example `Wrong SNMP PDU digest` (wrong authentication password or protocol) or `Unknown USM user` (no such SNMPv3 user on the switch). Double-check SNMPv3 credentials or v2c community string on the switch management page. Credentials are encrypted: you can't view them, only re-enter.
 4. **License expired:** Polling is blocked when the license expires. Check Admin > License for status.
 5. **"Config error: the stored SNMP credentials of this switch cannot be decrypted ...":** the server's `CREDENTIAL_ENCRYPTION_KEY` is not the one the credentials were saved with, typically after a restore onto a new server. Put the original key in `.env` and run `docker compose up -d --force-recreate backend` (check with `docker compose exec backend env | grep CREDENTIAL_ENCRYPTION_KEY`), or enter each switch's SNMP credentials again. It is not a device fault, and nothing is recorded as an outage for those switches.
 6. **"Interface table walk incomplete ...; stored data left unchanged":** the switch stopped answering part-way through its interface table (a busy control plane, an SNMP rate limit, a lossy path). Nothing stored was changed. If it happens on every poll, check the switch's CPU, any SNMP rate limit and the path on UDP 161.
