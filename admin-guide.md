@@ -310,6 +310,47 @@ The login page always has the username and password boxes, which serve local and
 - **"Account disabled"** or **"Account deactivated"**: the account was deactivated on User Management.
 - **The page will not load at all**: that is a server problem, not a sign-in problem; see the troubleshooting guide's "I can't access the web interface at all".
 
+### 2.9 API keys for another system
+
+**Admin > Access > API Keys** lets another system, an inventory system for example, read the list of devices Port-Sight polls. That system does not sign in. It presents a key.
+
+**What a key can do.** A key reads the device list and nothing else. It cannot sign in, it cannot open any other page or route, and it cannot change anything. The list holds, for each switch: its name, management address, model, whether it is active, the time of its last successful poll and of its last hardware poll, and the serial numbers Port-Sight holds for it (chassis, stack members, modules, power supplies and fans). No SNMP setting and no credential is in it.
+
+**Creating a key.**
+
+1. Click **New key** and give it a label that names the system that will use it.
+2. In **Allowed source addresses**, enter the address of the server that will call, or its range: one per line, IPv4 or IPv6, an address or a CIDR range. With a list, a request from any other address is refused even when the key is right, so a key that leaks is of no use elsewhere. With the box left empty, the key works from any address that can reach this server, and the table shows **Any address** as a warning.
+3. Click **Create key**. The key is shown once. Copy it into the other system, then click **I have copied the key**.
+
+Port-Sight stores a hash of the key, not the key, and cannot show it again. When a key is lost, delete it and create a new one.
+
+**How the other system calls.** It sends the key in the header `X-API-Key`:
+
+```bash
+curl -H "X-API-Key: psk_your_key_here" "https://portsight.example.com/api/integration/devices?limit=500&offset=0"
+```
+
+- `limit` is the page size, 1 to 1000, 500 when left out. `offset` is the number of devices to skip.
+- Devices come in a fixed order, and `total` is the count of the whole list, so a caller reads page after page until it has `total` devices.
+- Archived switches and switches with no address are left out. Inactive switches are included, with `is_active` false.
+- Every time is UTC.
+
+Use HTTPS (section 16.5). The key travels in a header, and whoever can read the traffic can read the key.
+
+| Answer | Meaning |
+|---|---|
+| `200` | The device list. |
+| `401` | The header is missing, or the key is not recognised. A deleted key gets this answer too. |
+| `403` | The key is disabled, or the request came from an address that is not on the key's list. |
+| `422` | `limit` or `offset` is out of range. |
+| `429` | More than 120 requests in one minute on one key. The `Retry-After` header says how many seconds to wait. |
+
+**Managing keys.** **Disable** refuses the key at once and keeps it, so **Enable** brings it back. **Delete** is permanent. **Edit** changes the label and the allowed addresses, never the key itself. There can be 20 keys. The table shows when each key was last used and from which address. That address is the one to put on the key's list.
+
+**Behind your own proxy.** When Port-Sight sits behind your own reverse proxy or load balancer, every request arrives from the proxy's address until `TRUSTED_PROXY_CIDRS` is set (section 2.8). The **Last used** column shows the address Port-Sight sees.
+
+**In the audit log.** Creating, changing and deleting a key each write an entry (`api_key.create`, `api_key.update`, `api_key.delete`). Use writes `api_key.used` once per key per hour, not once per request. A refused request writes `api_key.denied` (a disabled key, or a wrong address) or `api_key.rejected` (a key Port-Sight does not know), also once per hour at most. The key is never written to an entry.
+
 ---
 
 ## 3. Switch management
@@ -1049,7 +1090,7 @@ A licence is bound to the installation ID, which lives with the installation. Wh
 
 ### 14.2 What is recorded
 
-Among others: sign-ins and failed sign-ins (local, LDAP and SAML, including `saml_auth_failed` and `saml_access_denied`); password changes; users created, changed and deleted; switches added, edited, archived and deleted (one entry per switch for a bulk edit); hardware-change answers; fleet polls started by hand; settings changes and mail tests; LDAP and SAML configurations created, changed, tested and deleted; licence reconciliation; scheduled backups, SFTP pushes, SFTP tests and host key resets; SSH terminals opened and closed, and SSH host key resets; support bundles made, and support archives downloaded, sent and deleted; maintenance windows and availability exclusions; availability reports emailed; link events acknowledged or deleted; flow exporters renamed or deleted; outages created, edited and deleted, their updates and attachments, attachment cleanups and outage settings; assistant settings and bug reports; and tags kept off a port or switch.
+Among others: sign-ins and failed sign-ins (local, LDAP and SAML, including `saml_auth_failed` and `saml_access_denied`); password changes; users created, changed and deleted; API keys created, changed, deleted, used and refused (section 2.9); switches added, edited, archived and deleted (one entry per switch for a bulk edit); hardware-change answers; fleet polls started by hand; settings changes and mail tests; LDAP and SAML configurations created, changed, tested and deleted; licence reconciliation; scheduled backups, SFTP pushes, SFTP tests and host key resets; SSH terminals opened and closed, and SSH host key resets; support bundles made, and support archives downloaded, sent and deleted; maintenance windows and availability exclusions; availability reports emailed; link events acknowledged or deleted; flow exporters renamed or deleted; outages created, edited and deleted, their updates and attachments, attachment cleanups and outage settings; assistant settings and bug reports; and tags kept off a port or switch.
 
 ### 14.3 Finding entries
 
@@ -1101,7 +1142,7 @@ Port-Sight only reads. It polls switches with SNMP read access and never writes 
 
 ### 16.3 What the API never returns
 
-No secret ever comes back out: the API and every page show only whether a secret is set, and an edit form leaves a stored secret unchanged unless you type a new one. Secrets never appear in logs, audit entries, error messages, support bundles or the assistant's data tool. There is deliberately no "show password" button anywhere.
+No secret ever comes back out: the API and every page show only whether a secret is set, and an edit form leaves a stored secret unchanged unless you type a new one. Secrets never appear in logs, audit entries, error messages, support bundles or the assistant's data tool. There is deliberately no "show password" button anywhere. An API key (section 2.9) is shown once, when it is created; after that only its first characters are shown.
 
 ### 16.4 Network exposure
 
